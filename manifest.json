@@ -1,0 +1,21 @@
+{
+  "name": "Ensiklopedia Lampung Apps",
+  "short_name": "Ensiklopedia Lampung",
+  "description": "Situs ensiklopedia lampung terlengkap yang menyajikan informasi detail tentang novel, filsafat, sejarah, dan karya-karya literasi terbaik dunia.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#141e30",
+  "theme_color": "#243b55",
+  "icons": [
+    {
+      "src": "/src/assets/buku.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/src/assets/buku.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

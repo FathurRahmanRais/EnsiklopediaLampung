@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400" width="100%" height="100%">
+  <defs>
+    <linearGradient id="roseGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2d132c"/>
+      <stop offset="50%" stop-color="#801336"/>
+      <stop offset="100%" stop-color="#ee4540"/>
+    </linearGradient>
+  </defs>
+  <rect width="300" height="400" rx="16" fill="url(#roseGrad)"/>
+  <!-- Rose / Floral Motif -->
+  <circle cx="150" cy="140" r="40" fill="none" stroke="#f7d794" stroke-width="2"/>
+  <path d="M 150 110 C 130 130 130 150 150 170 C 170 150 170 130 150 110 Z" fill="#f7d794" opacity="0.7"/>
+  <text x="150" y="260" font-family="'Georgia', serif" font-size="22" font-weight="bold" fill="#ffffff" text-anchor="middle">CANTIK ITU LUKA</text>
+  <text x="150" y="290" font-family="'Georgia', serif" font-size="14" font-style="italic" fill="#f7d794" text-anchor="middle">Eka Kurniawan</text>
+  <rect x="15" y="15" width="270" height="370" rx="12" fill="none" stroke="#f7d794" stroke-width="1.5" opacity="0.3"/>
+</svg>

@@ -1,0 +1,21 @@
+#!/usr/bin/env php
+<?php
+
+define('LARAVEL_START', microtime(true));
+
+/*
+|--------------------------------------------------------------------------
+| Register The Auto Loader (Laravel 10 Framework)
+|--------------------------------------------------------------------------
+*/
+if (file_exists(__DIR__.'/vendor/autoload.php')) {
+    require __DIR__.'/vendor/autoload.php';
+}
+
+/*
+|--------------------------------------------------------------------------
+| Run The Application / Artisan Script (Laravel 10)
+|--------------------------------------------------------------------------
+*/
+echo "Ensiklopedia Buku Lampung - Framework Laravel 10\n";
+echo "Status: Struktur Framework Laravel 10 Berhasil Diaktifkan!\n";

@@ -1,0 +1,93 @@
+@use './variable' as *;
+
+/*   global css with color && animation   */
+
+.sec-color-icon {
+ color: $primary-icon;
+ background-color: $primary-bg;
+ box-shadow: inset 5px 5px 5px $primary-cards;
+}
+
+.prim-color-icon {
+ color: $primary-icon;
+ background-color: $secondary-cards;
+ box-shadow: inset 5px 5px 5px $primary-bg;
+}
+
+ @keyframes scale_effect {
+  0% {
+    transform: scale(0) ;
+  }
+
+  50% {
+    transform: scale(1.2) ;
+  }
+
+  100% {
+    transform: scale(1) ;
+  }
+}
+
+/*   global header css   */
+
+.header {
+ position: fixed;
+ top: 0;
+ left: 0;
+ width: 100%;
+ z-index: 100;
+ display: flex;
+ padding: 12px 24px;
+ align-items: center;
+ justify-content: space-between;
+ background-color: #ffffff;
+ border-bottom: 2px solid #f59e0b;
+ box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+}
+
+.container {
+ display: flex;
+ flex-direction: column;
+ width: 100%;
+ max-width: 1040px;
+ margin: 0 auto;
+ padding: 80px 20px 90px 20px;
+ box-sizing: border-box;
+ gap: 20px;
+}
+
+.title-heading {
+ font-size: 18px;
+ font-weight: 800;
+ color: #0f172a;
+}
+
+.wrapper {
+ display: flex;
+ align-items: center;
+ gap: 12px;
+}
+
+/* Scholar Premium Styling Utilities */
+.scholar-paper-card {
+ transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.25s ease;
+}
+
+.scholar-paper-card:hover {
+ transform: translateY(-3px);
+ box-shadow: 0 12px 32px rgba(217, 119, 6, 0.08), 0 4px 12px rgba(0, 0, 0, 0.04) !important;
+ border-color: #cbd5e1 !important;
+}
+
+.search-input-field:focus {
+ border-color: #d97706 !important;
+ box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.15), 0 2px 8px rgba(0, 0, 0, 0.04) !important;
+}
+
+.pill-btn {
+ transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.pill-btn:hover {
+ transform: translateY(-1px);
+}

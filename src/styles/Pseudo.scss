@@ -1,0 +1,107 @@
+@use './variable.scss' as *;
+
+.navbar .wrapper .items:before {
+ opacity: .8;
+ content: '🍀';
+ font-size: 17px;
+ position: absolute;
+}
+
+.predator-species .items-detail .container-component-image:before, .predator-species .items-detail .container-component-image:after {
+ z-index: 19;
+ content: '🍀';
+ font-size: 17px;
+ position: absolute;
+}
+.predator-species .items-detail .container-component-image:after {
+ bottom: -2px;
+ left: -8px;
+}
+.predator-species .items-detail .container-component-image:before {
+ top: -2px;
+ right: -9px;
+}
+
+.navbar .wrapper .items:before, .section-items .items .text-info:before {
+ left: -5px;
+ top: -5px;
+}
+
+.sidebar .section-items:before {
+ left: 0;
+ top: 220px;
+ content: '';
+ width: 100%;
+ height: 3px;
+ position: absolute;
+ background-color: $primary-border;
+}
+
+.section-items .items:nth-child(1n+2):before{
+ top: -15px;
+ left: 20px;
+ width: 15px;
+ content: '';
+ height: 15px;
+ position: absolute;
+ background-color: $secondary-cards;
+ box-shadow: inset 2px 3px 6px 2px $primary-bg;
+}
+
+#background-list:before {
+ inset: 0;
+ content: '';
+ position: absolute;
+ object-fit: contain;
+ background-size: cover;
+ background-position: center;
+ background-image: url('/src/assets/image/background.jpg');
+}
+
+.popup:before {
+ content: '';
+ right: 10px;
+ width: 20px;
+ height: 20px;
+ bottom: -11px;
+ position: absolute;
+ border-radius: 0 5px 0 0;
+ transform: rotate(135deg) ;
+ border-right: 1.5px solid $primary-border;
+ border-top: 1.5px solid $primary-border;
+ background-color: $primary-cards;
+}
+
+.padding-marquee:before {
+ content: '';
+ width: 220px;
+ height: 2px;
+ right: 0;
+ top: -5px;
+ position: absolute;
+ box-shadow: 2px 8px 20px #00be26;
+}
+
+.predator-species:after, .predator-species:before {
+ left: 2px;
+ z-index: 10;
+ font-size: 30px;
+ content: '\276F';
+ position: absolute;
+ color: $primary-border;
+}
+
+.predator-species:after {
+ right: 5px;
+ transform: rotate(180deg);
+}
+
+///      HOVER PSEUDO SCSS ELEMENT     ///
+
+.wrapper-flex .button-wrapper:hover {
+ color: $secondary-icon;
+ border-color: $secondary-border;
+}
+.wrapper-flex .button-wrapper:hover .icon, .wrapper-flex .button-wrapper:hover .tiny-bold {
+ color: $secondary-icon;
+}
