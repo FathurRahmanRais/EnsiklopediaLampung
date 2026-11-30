@@ -66,7 +66,7 @@ const BahasaKamusView = () => {
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <span style={{ fontSize: '11px', fontWeight: '800', color: '#fef08a', textTransform: 'uppercase', letterSpacing: '1px', backgroundColor: 'rgba(255,255,255,0.15)', padding: '4px 12px', borderRadius: '4px', border: '1px solid rgba(254,240,138,0.4)', backdropFilter: 'blur(4px)' }}>
-            Ensiklopedia Bahasa & Aksara
+            Ensiklopedia Bahasa & Sastra
           </span>
         </div>
 
@@ -302,8 +302,8 @@ const BahasaKamusView = () => {
         </div>
       )}
 
-      {/* PDF Reference Books for Bahasa & Kamus */}
-      <PdfCategoryWidget categoryName="Bahasa & Kamus" title="📚 Buku Referensi Bahasa, Dialek & Kamus Lampung PDF" />
+      {/* PDF Reference Books for Bahasa & Sastra */}
+      <PdfCategoryWidget categoryName="Bahasa & Sastra" title="📚 Buku Referensi Bahasa, Sastra & Kamus Lampung PDF" />
     </div>
   );
 };

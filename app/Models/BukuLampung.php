@@ -9,7 +9,7 @@ class BukuLampung extends Model
 {
     use HasFactory;
 
-    protected $table = 'buku_lampung';
+    protected $table = 'artikel_pengetahuan';
 
     protected $fillable = [
         'kategori_id',

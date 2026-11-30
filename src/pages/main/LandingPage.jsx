@@ -76,7 +76,7 @@ const CATEGORIES_LIST = [
   { id: 'warisan', title: 'Oleh-Oleh', icon: <ShoppingBag size={15} />, desc: 'Kriya Tapis, Kopi & Produk Khas' },
   { id: 'wisata', title: 'Wisata & Geowisata', icon: <Compass size={15} />, desc: 'Pahawang, Kiluan, Gigi Hiu & Bahari' },
   { id: 'pendidikan', title: 'Pendidikan & Sains', icon: <GraduationCap size={15} />, desc: 'UNILA, ITERA & Observatorium Astronomi' },
-  { id: 'bahasa', title: 'Bahasa & Aksara', icon: <MessageSquare size={15} />, desc: 'Dialek Api, Nyow & Kamus Digital' },
+  { id: 'bahasa', title: 'Bahasa & Sastra', icon: <MessageSquare size={15} />, desc: 'Dialek Api, Nyow & Kamus Digital' },
   { id: 'data', title: 'Peribahasa & Pantun', icon: <Quote size={15} />, desc: 'Segata, Pepaccur & Ungkapan Adat' },
   { id: 'peta', title: 'Flora & Fauna', icon: <Trees size={15} />, desc: 'Gajah Way Kambas, Badak & Anggrek Liar' },
   { id: 'perpustakaan', title: 'Perpustakaan Digital', icon: <BookOpen size={15} />, desc: 'Buku Ilmiah, Jurnal & Dokumen PDF' },
@@ -201,7 +201,7 @@ const LandingPage = () => {
     if (!kategori) return <BookOpen size={16} />;
     const k = kategori.toLowerCase();
     if (k.includes('sejarah')) return <Landmark size={16} />;
-    if (k.includes('bahasa') || k.includes('aksara')) return <MessageSquare size={16} />;
+    if (k.includes('bahasa') || k.includes('sastra') || k.includes('aksara')) return <MessageSquare size={16} />;
     if (k.includes('kudapan') || k.includes('minuman')) return <Coffee size={16} />;
     if (k.includes('kuliner')) return <Utensils size={16} />;
     if (k.includes('masyarakat') || k.includes('adat')) return <HeartHandshake size={16} />;
@@ -225,7 +225,7 @@ const LandingPage = () => {
     const t = String(item.type || '').toLowerCase();
     if (t.includes('sejarah')) setActiveCategory('sejarah');
     else if (t.includes('tentang') || t.includes('masyarakat') || t.includes('adat') || t.includes('profil')) setActiveCategory('tentang');
-    else if (t.includes('bahasa') || t.includes('aksara') || t.includes('kamus')) setActiveCategory('bahasa');
+    else if (t.includes('bahasa') || t.includes('sastra') || t.includes('aksara') || t.includes('kamus')) setActiveCategory('bahasa');
     else if (t.includes('tokoh')) setActiveCategory('tokoh');
     else if (t.includes('seni') || t.includes('tradisi')) setActiveCategory('seni');
     else if (t.includes('kudapan') || t.includes('minuman')) setActiveCategory('ekonomi');
@@ -910,7 +910,7 @@ const LandingPage = () => {
                           <MessageSquare size={15} style={{ color: '#fef08a', flexShrink: 0, marginTop: '2px' }} />
                           <div style={{ display: 'flex', flexDirection: 'column' }}>
                             <span style={{ fontSize: '12px', fontWeight: '700', color: '#ffffff' }}>
-                              Bahasa & Aksara Digital
+                              Bahasa & Sastra Digital
                             </span>
                             <span style={{ fontSize: '11px', color: '#cbd5e1', lineHeight: 1.45 }}>
                               Kamus dwidialek (Api & Nyow), pedoman Had Lampung & sastra tutur.

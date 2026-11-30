@@ -28,7 +28,7 @@ export const ARTICLE_CATEGORIES = [
   'Oleh-Oleh Khas',
   'Wisata & Geowisata',
   'Pendidikan & Sains',
-  'Bahasa & Kamus',
+  'Bahasa & Sastra',
   'Peribahasa & Pantun',
   'Flora & Fauna',
   'Masyarakat & Adat'
@@ -346,7 +346,33 @@ Naskah buku lengkap format PDF dapat diakses, dibaca, dan diunduh secara resmi m
   return base;
 };
 
+// Candidate API endpoints (supports Vite proxy, relative path, and direct Laragon Apache)
+const ARTICLE_API_ENDPOINTS = [
+  '/api/articles.php',
+  'http://localhost/ensiklopedialampung/api/articles.php',
+  '/api/articles'
+];
+
+const callArticlesApi = async (path = '', options = {}) => {
+  for (const endpoint of ARTICLE_API_ENDPOINTS) {
+    try {
+      const url = path ? `${endpoint}${path}` : endpoint;
+      const res = await fetch(url, options);
+      if (res.ok) {
+        const json = await res.json();
+        return json;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  return null;
+};
+
 export const useArticles = () => {
+  const [isDbConnected, setIsDbConnected] = useState(false);
+  const [loading, setLoading] = useState(false);
+
   const getDeletedIds = () => {
     try {
       const stored = localStorage.getItem('deleted_article_ids');
@@ -427,7 +453,75 @@ export const useArticles = () => {
 
   const [articles, setArticles] = useState(loadAllArticles);
 
+  const saveCustomArticles = useCallback((newCustomList) => {
+    try {
+      localStorage.setItem('ensiklopedia_custom_articles', JSON.stringify(newCustomList));
+    } catch (e) {
+      console.warn('localStorage quota hit for articles:', e);
+    }
+    window.dispatchEvent(new Event('ensiklopedia_articles_changed'));
+  }, []);
+
+  // Fetch articles directly from MySQL database table `artikel_pengetahuan`
+  const fetchFromDatabase = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await callArticlesApi();
+      if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
+        setIsDbConnected(true);
+        const deletedIds = new Set(getDeletedIds());
+        const dbArticles = res.data.filter(a => !deletedIds.has(a.id));
+
+        const map = new Map();
+        dbArticles.forEach(art => map.set(art.id, art));
+
+        // Also merge any uploaded PDF books dynamically
+        try {
+          const storedPdf = localStorage.getItem('pdf_reference_books');
+          const customPdfList = storedPdf ? JSON.parse(storedPdf) : [];
+          if (Array.isArray(customPdfList)) {
+            customPdfList.forEach(book => {
+              if (!book || !book.judul) return;
+              const katLower = (book.kategori || '').toLowerCase();
+              if (katLower.includes('kudapan') || katLower.includes('minuman')) {
+                const syncId = `pdf-sync-${book.id || book.judul.toLowerCase().replace(/[^a-z0-9]/g, '-')}`;
+                if (!deletedIds.has(syncId) && !map.has(syncId)) {
+                  map.set(syncId, {
+                    id: syncId,
+                    judul: book.judul,
+                    kategori: 'Kudapan & Minuman',
+                    ringkasan: book.ringkasan || `Artikel kajian & referensi berdasarkan buku "${book.judul}" karya ${book.penulis || 'Prof. Admi Syarif, Ph.D.'}.`,
+                    konten: `Buku Referensi Pustaka: ${book.judul}\nPenulis: ${book.penulis || 'Prof. Admi Syarif, Ph.D.'}\nPenerbit: ${book.penerbit || 'Penerbit Ilmiah Lampung'}\nTahun Terbit: ${book.tahun || '2026'}\nKategori Pustaka: ${book.kategori || 'Kudapan Kue dan Minuman Khas Lampung'}\n\nUraian & Ringkasan Buku:\n${book.ringkasan || 'Dokumentasi inventarisasi dan kajian ilmiah mengenai kudapan serta minuman khas Lampung.'}\n\nKarya ini menyajikan dokumentasi mendalam mengenai warisan gastronomi tradisional Lampung. Dokumen lengkap format PDF dapat diakses dan dibaca melalui koleksi Pustaka Digital Ensiklopedia.`,
+                    wilayah: 'Provinsi Lampung',
+                    penulis: book.penulis || 'Prof. Admi Syarif, Ph.D.',
+                    tanggal: `${book.tahun || 2026}-02-01`,
+                    gambar: '/images/kue_engkak.png',
+                    status: 'Dipublikasi',
+                    referensi: `Buku Digital: "${book.judul}" (${book.tahun || 2026}), Penerbit: ${book.penerbit || 'Prof. Admi Syarif, Ph.D. Press & Unila'}`
+                  });
+                }
+              }
+            });
+          }
+        } catch { }
+
+        const merged = Array.from(map.values());
+        setArticles(merged);
+        saveCustomArticles(merged);
+      } else {
+        setIsDbConnected(false);
+      }
+    } catch (err) {
+      console.warn('Gagal memuat artikel dari database MySQL, menggunakan cache lokal:', err);
+      setIsDbConnected(false);
+    } finally {
+      setLoading(false);
+    }
+  }, [saveCustomArticles]);
+
   useEffect(() => {
+    fetchFromDatabase();
+
     const handleStorageChange = () => {
       setArticles(loadAllArticles());
     };
@@ -440,61 +534,124 @@ export const useArticles = () => {
       window.removeEventListener('pdf_books_changed', handleStorageChange);
       window.removeEventListener('contributor_articles_changed', handleStorageChange);
     };
-  }, [loadAllArticles]);
-
-  const saveCustomArticles = (newCustomList) => {
-    try {
-      localStorage.setItem('ensiklopedia_custom_articles', JSON.stringify(newCustomList));
-    } catch (e) {
-      console.warn('localStorage quota hit for articles:', e);
-    }
-    window.dispatchEvent(new Event('ensiklopedia_articles_changed'));
-  };
+  }, [fetchFromDatabase, loadAllArticles]);
 
   /**
-   * Create a new article with optional image file upload
+   * Create a new article with optional image file upload, synced to MySQL
    */
   const createArticle = async (articleData, imageFile = null) => {
-    const articleId = `art-${Date.now()}`;
-    let imageSrc = articleData.gambar || '/images/siger_lampung.png';
+    const articleId = articleData.id || `art-${Date.now()}`;
+    let createdEntry = null;
 
+    // 1. Simpan ke database MySQL melalui API
+    try {
+      const formData = new FormData();
+      formData.append('id', articleId);
+      formData.append('judul', articleData.judul);
+      formData.append('kategori', articleData.kategori || 'Sejarah');
+      formData.append('wilayah', articleData.wilayah || 'Seluruh Lampung');
+      formData.append('penulis', articleData.penulis || 'Admin Redaksi Ensiklopedia');
+      formData.append('tanggal', articleData.tanggal || new Date().toISOString().split('T')[0]);
+      formData.append('status', articleData.status || 'Dipublikasi');
+      formData.append('ringkasan', articleData.ringkasan || '');
+      formData.append('konten', articleData.konten || '');
+      formData.append('referensi', articleData.referensi || '');
+
+      if (imageFile) {
+        formData.append('gambar_file', imageFile);
+      } else if (articleData.gambar) {
+        formData.append('gambar', articleData.gambar);
+      }
+
+      const res = await callArticlesApi('', {
+        method: 'POST',
+        body: formData
+      });
+
+      if (res && res.success && res.data) {
+        createdEntry = res.data;
+        setIsDbConnected(true);
+      }
+    } catch (apiErr) {
+      console.warn('Gagal simpan artikel ke MySQL via API, menggunakan fallback lokal:', apiErr);
+    }
+
+    let imageSrc = articleData.gambar || '/images/siger_lampung.png';
     if (imageFile) {
       await saveImageFileToDB(articleId, imageFile);
       imageSrc = `indexeddb://${articleId}`;
     }
 
-    const newEntry = {
-      ...articleData,
-      id: articleId,
-      gambar: imageSrc,
-      tanggal: articleData.tanggal || new Date().toISOString().split('T')[0],
-      status: articleData.status || 'Dipublikasi',
-      createdAt: Date.now()
-    };
+    if (!createdEntry) {
+      createdEntry = {
+        ...articleData,
+        id: articleId,
+        gambar: imageSrc,
+        tanggal: articleData.tanggal || new Date().toISOString().split('T')[0],
+        status: articleData.status || 'Dipublikasi',
+        createdAt: Date.now()
+      };
+    } else if (imageFile) {
+      createdEntry.gambar = imageSrc;
+    }
 
     const currentCustom = getCustomArticles();
-    const updatedCustom = [newEntry, ...currentCustom];
+    const updatedCustom = [createdEntry, ...currentCustom.filter(a => a.id !== createdEntry.id)];
     saveCustomArticles(updatedCustom);
-    return newEntry;
+    setArticles(prev => [createdEntry, ...prev.filter(a => a.id !== createdEntry.id)]);
+
+    return createdEntry;
   };
 
   /**
-   * Update an existing article
+   * Update an existing article, synced to MySQL
    */
   const updateArticle = async (id, updatedFields, imageFile = null) => {
-    let imageSrc = updatedFields.gambar;
+    // 1. Perbarui di database MySQL melalui API
+    try {
+      const formData = new FormData();
+      formData.append('_method', 'PUT');
+      formData.append('action', 'update');
+      formData.append('id', id);
+      formData.append('judul', updatedFields.judul || '');
+      formData.append('kategori', updatedFields.kategori || 'Sejarah');
+      formData.append('wilayah', updatedFields.wilayah || 'Seluruh Lampung');
+      formData.append('penulis', updatedFields.penulis || 'Admin Redaksi Ensiklopedia');
+      formData.append('tanggal', updatedFields.tanggal || new Date().toISOString().split('T')[0]);
+      formData.append('status', updatedFields.status || 'Dipublikasi');
+      formData.append('ringkasan', updatedFields.ringkasan || '');
+      formData.append('konten', updatedFields.konten || '');
+      formData.append('referensi', updatedFields.referensi || '');
 
+      if (imageFile) {
+        formData.append('gambar_file', imageFile);
+      } else if (updatedFields.gambar) {
+        formData.append('gambar', updatedFields.gambar);
+      }
+
+      const res = await callArticlesApi('', {
+        method: 'POST',
+        body: formData
+      });
+
+      if (res && res.success) {
+        setIsDbConnected(true);
+      }
+    } catch (apiErr) {
+      console.warn('Gagal perbarui artikel di MySQL via API:', apiErr);
+    }
+
+    let imageSrc = updatedFields.gambar;
     if (imageFile) {
       await saveImageFileToDB(id, imageFile);
       imageSrc = `indexeddb://${id}`;
     }
 
     const currentCustom = getCustomArticles();
-    const existingCustomIndex = currentCustom.findIndex(a => a.id === id);
+    const existingIndex = currentCustom.findIndex(a => a.id === id);
 
     let updatedCustom;
-    if (existingCustomIndex >= 0) {
-      // Update existing custom entry
+    if (existingIndex >= 0) {
       updatedCustom = currentCustom.map(a => {
         if (a.id === id) {
           return {
@@ -507,7 +664,6 @@ export const useArticles = () => {
         return a;
       });
     } else {
-      // It was a base article; turn it into an edited custom article overriding base
       const baseOriginal = articles.find(a => a.id === id) || {};
       const newOverride = {
         ...baseOriginal,
@@ -520,13 +676,33 @@ export const useArticles = () => {
     }
 
     saveCustomArticles(updatedCustom);
+    setArticles(prev => prev.map(a => a.id === id ? { ...a, ...updatedFields, gambar: imageSrc !== undefined ? imageSrc : a.gambar } : a));
   };
 
   /**
-   * Delete an article by ID
+   * Delete an article by ID, synced to MySQL
    */
   const deleteArticle = async (id) => {
-    // 1. Add ID to deleted_article_ids
+    // 1. Hapus dari database MySQL melalui API
+    try {
+      const formData = new FormData();
+      formData.append('_method', 'DELETE');
+      formData.append('action', 'delete');
+      formData.append('id', id);
+
+      const res = await callArticlesApi(`?id=${encodeURIComponent(id)}`, {
+        method: 'POST',
+        body: formData
+      });
+
+      if (res && res.success) {
+        setIsDbConnected(true);
+      }
+    } catch (apiErr) {
+      console.warn('Gagal hapus artikel dari MySQL via API:', apiErr);
+    }
+
+    // 2. Add ID to deleted_article_ids
     const deleted = getDeletedIds();
     if (!deleted.includes(id)) {
       deleted.push(id);
@@ -537,7 +713,7 @@ export const useArticles = () => {
       }
     }
 
-    // 2. Remove from custom articles if present
+    // 3. Remove from custom articles if present
     const currentCustom = getCustomArticles();
     const filteredCustom = currentCustom.filter(a => a.id !== id);
     if (filteredCustom.length !== currentCustom.length) {
@@ -548,10 +724,10 @@ export const useArticles = () => {
       }
     }
 
-    // 3. Clean up IndexedDB image blob
+    // 4. Clean up IndexedDB image blob
     await deleteImageFileFromDB(id);
 
-    // 4. Dispatch event
+    setArticles(prev => prev.filter(a => a.id !== id));
     window.dispatchEvent(new Event('ensiklopedia_articles_changed'));
   };
 
@@ -561,6 +737,7 @@ export const useArticles = () => {
   const resetToDefault = () => {
     localStorage.removeItem('deleted_article_ids');
     localStorage.removeItem('ensiklopedia_custom_articles');
+    fetchFromDatabase();
     window.dispatchEvent(new Event('ensiklopedia_articles_changed'));
   };
 
@@ -580,7 +757,10 @@ export const useArticles = () => {
     updateArticle,
     deleteArticle,
     resetToDefault,
-    getArticlesByCategory
+    getArticlesByCategory,
+    syncWithDatabase: fetchFromDatabase,
+    isDbConnected,
+    loading
   };
 };
 

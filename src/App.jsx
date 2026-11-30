@@ -9,6 +9,7 @@ import PagesList from '@/pages/dinosaurus/PagesList';
 import DetailPages from '@/pages/dinosaurus/DetailPages';
 import NotFound from '@/pages/main/NotFound';
 import LampungBackgroundOrnament from '@/components/common/LampungBackgroundOrnament';
+import AIExpediaChatbot from '@/components/widget/AIExpediaChatbot';
 
 function App() {
   useEffect(() => {
@@ -47,6 +48,9 @@ function App() {
           <Route path="/buku/details/:species" element={<DetailPages />} />
           <Route path="*" element={<Navigate to="/ensiklopedia-lampung" replace />} />
         </Routes>
+
+        {/* Global Cultural AI Chatbot Widget (Muli AI - RAG & Gemini LLM) */}
+        <AIExpediaChatbot />
       </Router>
     </div>
   );

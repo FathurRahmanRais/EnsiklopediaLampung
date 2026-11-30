@@ -20,7 +20,8 @@ const ContributorView = () => {
     const matchesSearch = art.judul.toLowerCase().includes(searchTerm.toLowerCase()) ||
       art.penulis.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (art.ringkasan && art.ringkasan.toLowerCase().includes(searchTerm.toLowerCase()));
-    const matchesCat = selectedCat === 'Semua' || art.kategori === selectedCat;
+    const matchesCat = selectedCat === 'Semua' || art.kategori === selectedCat ||
+      (selectedCat === 'Bahasa & Sastra' && (art.kategori === 'Bahasa & Aksara' || art.kategori === 'Bahasa & Sastra'));
     return matchesSearch && matchesCat;
   });
 
@@ -187,7 +188,7 @@ const ContributorView = () => {
             <option value="Semua">Semua Kategori</option>
             <option value="Sejarah & Peninggalan">Sejarah & Peninggalan</option>
             <option value="Masyarakat & Adat">Masyarakat & Adat</option>
-            <option value="Bahasa & Aksara">Bahasa & Aksara</option>
+            <option value="Bahasa & Sastra">Bahasa & Sastra</option>
             <option value="Tokoh">Tokoh</option>
             <option value="Seni & Tradisi">Seni & Tradisi</option>
             <option value="Kuliner Tradisional">Kuliner Tradisional</option>

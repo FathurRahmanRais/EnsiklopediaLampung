@@ -187,7 +187,7 @@ const Navbar = () => {
                 <BookOpen size={13} style={{ color: '#c88d27' }} /> Pustaka Dokumen PDF
               </span>
               <span style={{ color: '#a8a29e', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <FileText size={13} style={{ color: '#c88d27' }} /> Bahasa & Aksara
+                <FileText size={13} style={{ color: '#c88d27' }} /> Bahasa & Sastra
               </span>
             </div>
           </div>

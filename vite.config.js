@@ -18,6 +18,12 @@ export default defineConfig({
       strict: false,
     },
     historyApiFallback: true,
+    proxy: {
+      '/api': {
+        target: 'http://localhost/ensiklopedialampung',
+        changeOrigin: true,
+      },
+    },
   },
   build: {
     rollupOptions: {

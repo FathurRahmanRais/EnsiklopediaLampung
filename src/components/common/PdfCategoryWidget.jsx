@@ -35,7 +35,9 @@ const PdfCategoryWidget = ({ categoryName, title = 'Buku Referensi & Pustaka Dig
   // Explicit whitelist category map to eliminate cross-category leaks
   const CATEGORY_MAP = {
     'sejarah dan peninggalan': ['sejarah dan peninggalan', 'sejarah'],
-    'bahasa dan kamus': ['bahasa dan kamus', 'bahasa dan aksara', 'bahasa', 'kamus', 'aksara'],
+    'bahasa dan sastra': ['bahasa dan sastra', 'bahasa dan kamus', 'bahasa dan aksara', 'bahasa', 'sastra', 'kamus', 'aksara'],
+    'bahasa dan kamus': ['bahasa dan sastra', 'bahasa dan kamus', 'bahasa dan aksara', 'bahasa', 'sastra', 'kamus', 'aksara'],
+    'bahasa dan aksara': ['bahasa dan sastra', 'bahasa dan kamus', 'bahasa dan aksara', 'bahasa', 'sastra', 'kamus', 'aksara'],
     'kuliner tradisional': ['kuliner tradisional', 'kuliner'],
     'kudapan kue dan minuman khas lampung': ['kudapan kue dan minuman khas lampung', 'kudapan dan minuman', 'kudapan', 'minuman'],
     'tentang lampung': ['tentang lampung', 'masyarakat dan adat', 'masyarakat adat'],
@@ -589,7 +591,7 @@ const PdfCategoryWidget = ({ categoryName, title = 'Buku Referensi & Pustaka Dig
                   >
                     <option value="Sejarah & Peninggalan">Sejarah & Peninggalan</option>
                     <option value="Tentang Lampung">Tentang Lampung</option>
-                    <option value="Bahasa & Kamus">Bahasa & Kamus</option>
+                    <option value="Bahasa & Sastra">Bahasa & Sastra</option>
                     <option value="Peribahasa, Pantun & Bahasa Gaul">Peribahasa, Pantun & Bahasa Gaul</option>
                     <option value="Tokoh">Tokoh</option>
                     <option value="Seni & Tradisi">Seni & Tradisi</option>

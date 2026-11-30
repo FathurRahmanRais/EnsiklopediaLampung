@@ -101,12 +101,12 @@ const SearchModal = ({ isOpen, onClose, onSelectItem }) => {
         }
       });
 
-      // 3. Bahasa & Aksara
+      // 3. Bahasa & Sastra
       if (Array.isArray(BAHASA_AKSARA_DICTIONARY)) {
         BAHASA_AKSARA_DICTIONARY.forEach(item => {
           if (safeIncludes(item?.ind, q) || safeIncludes(item?.lmpA, q) || safeIncludes(item?.lmpO, q) || safeIncludes(item?.contoh, q)) {
             results.push({
-              type: 'Bahasa & Aksara',
+              type: 'Bahasa & Sastra',
               title: `${safeStr(item?.ind)} → ${safeStr(item?.lmpA)} ${item?.aksara ? `(${item.aksara})` : ''}`,
               desc: item?.contoh ? `Contoh: ${item.contoh}` : `Dialek A: ${item?.lmpA || '-'} | Dialek O: ${item?.lmpO || '-'}`,
               raw: item

@@ -20,7 +20,7 @@ const parseSizeInKB = (sizeStr) => {
 
 const PerpustakaanView = () => {
   const { isAdmin } = useAdminAuth();
-  const { books, addBook, updateBook, deleteBook } = usePdfBooks();
+  const { books, addBook, updateBook, deleteBook, syncWithDatabase, isDbConnected, loading } = usePdfBooks();
 
   const [filterKat, setFilterKat] = useState('Semua');
   const [sortBy, setSortBy] = useState('default');
@@ -50,7 +50,7 @@ const PerpustakaanView = () => {
     'Semua',
     'Sejarah & Peninggalan',
     'Tentang Lampung',
-    'Bahasa & Kamus',
+    'Bahasa & Sastra',
     'Peribahasa, Pantun & Bahasa Gaul',
     'Tokoh',
     'Seni & Tradisi',
@@ -73,7 +73,8 @@ const PerpustakaanView = () => {
         if (filterKat !== 'Semua') {
           const normDoc = (doc.kategori || '').toLowerCase().replace(/&/g, 'dan').replace(/[^a-z0-9\s]/g, '').trim();
           const normFilter = filterKat.toLowerCase().replace(/&/g, 'dan').replace(/[^a-z0-9\s]/g, '').trim();
-          if (normDoc !== normFilter && !normDoc.includes(normFilter) && !normFilter.includes(normDoc)) {
+          const isBahasaMatch = (normFilter.includes('bahasa') && (normDoc.includes('bahasa') || normDoc.includes('kamus') || normDoc.includes('sastra') || normDoc.includes('aksara')));
+          if (normDoc !== normFilter && !normDoc.includes(normFilter) && !normFilter.includes(normDoc) && !isBahasaMatch) {
             return false;
           }
         }
@@ -200,10 +201,10 @@ const PerpustakaanView = () => {
 
     if (editingBook) {
       await updateBook(editingBook.id, formData, selectedFileObject);
-      setFeedbackMsg('✅ Buku referensi PDF berhasil diperbarui!');
+      setFeedbackMsg('✅ Buku referensi PDF berhasil diperbarui di database MySQL & repositori!');
     } else {
       await addBook(formData, selectedFileObject);
-      setFeedbackMsg('✅ Buku referensi PDF baru berhasil ditambahkan ke repositori!');
+      setFeedbackMsg('✅ Buku referensi PDF baru berhasil ditambahkan dan tersimpan ke database MySQL!');
     }
 
     setShowAddModal(false);
@@ -212,10 +213,10 @@ const PerpustakaanView = () => {
     setTimeout(() => setFeedbackMsg(''), 4000);
   };
 
-  const handleDelete = (id, judul) => {
+  const handleDelete = async (id, judul) => {
     if (window.confirm(`Apakah Anda yakin ingin menghapus buku referensi "${judul}"?`)) {
-      deleteBook(id);
-      setFeedbackMsg('🗑️ Buku referensi PDF telah dihapus dari repositori.');
+      await deleteBook(id);
+      setFeedbackMsg('🗑️ Buku referensi PDF telah dihapus dari database MySQL dan repositori.');
       setTimeout(() => setFeedbackMsg(''), 4000);
     }
   };
@@ -239,10 +240,70 @@ const PerpustakaanView = () => {
         color: '#ffffff'
       }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: '1 1 500px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <span style={{ fontSize: '11px', fontWeight: '800', color: '#fef08a', textTransform: 'uppercase', letterSpacing: '1px', backgroundColor: 'rgba(255, 255, 255, 0.15)', padding: '4px 12px', borderRadius: '4px', border: '1px solid rgba(254, 240, 138, 0.4)', backdropFilter: 'blur(4px)' }}>
               Ensiklopedia Perpustakaan Digital
             </span>
+            {/* Tampilan Status Database & Tombol Sinkronisasi Khusus Admin */}
+            {isAdmin ? (
+              <>
+                <span style={{
+                  fontSize: '11px',
+                  fontWeight: '700',
+                  color: isDbConnected ? '#86efac' : '#fde047',
+                  backgroundColor: isDbConnected ? 'rgba(34, 197, 94, 0.2)' : 'rgba(234, 179, 8, 0.2)',
+                  border: `1px solid ${isDbConnected ? 'rgba(74, 222, 128, 0.4)' : 'rgba(250, 204, 21, 0.4)'}`,
+                  padding: '4px 10px',
+                  borderRadius: '20px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px'
+                }}>
+                  <span style={{
+                    width: '7px',
+                    height: '7px',
+                    borderRadius: '50%',
+                    backgroundColor: isDbConnected ? '#22c55e' : '#eab308',
+                    display: 'inline-block'
+                  }} />
+                  {isDbConnected ? `Database MySQL Terhubung (${books.length} Buku)` : `Sinkronisasi Lokal (${books.length} Buku)`}
+                </span>
+                <button
+                  onClick={syncWithDatabase}
+                  title="Sinkronkan Ulang dengan Database MySQL"
+                  style={{
+                    background: 'rgba(255,255,255,0.12)',
+                    border: '1px solid rgba(255,255,255,0.3)',
+                    color: '#ffffff',
+                    padding: '4px 10px',
+                    borderRadius: '6px',
+                    cursor: 'pointer',
+                    fontSize: '11px',
+                    fontWeight: '700',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px'
+                  }}
+                >
+                  🔄 Refresh DB
+                </button>
+              </>
+            ) : (
+              <span style={{
+                fontSize: '11px',
+                fontWeight: '600',
+                color: '#fef08a',
+                backgroundColor: 'rgba(255, 255, 255, 0.12)',
+                border: '1px solid rgba(254, 240, 138, 0.3)',
+                padding: '4px 12px',
+                borderRadius: '20px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px'
+              }}>
+                📚 {books.length} Koleksi Pustaka Terbuka
+              </span>
+            )}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>

@@ -31,8 +31,8 @@ const AdminDashboardView = ({ onNavigatePublic }) => {
   const [isContribModalOpen, setIsContribModalOpen] = useState(false);
   const [editingContribArticle, setEditingContribArticle] = useState(null);
 
-  // Unified Articles Hook for All Categories
-  const { articles: allArticles, deleteArticle, resetToDefault } = useArticles();
+  // Unified Articles Hook for All Categories (Synced to MySQL artikel_pengetahuan)
+  const { articles: allArticles, deleteArticle, resetToDefault, isDbConnected: isArticlesDbConnected, syncWithDatabase: syncArticlesWithDatabase } = useArticles();
   const [isArticleModalOpen, setIsArticleModalOpen] = useState(false);
   const [editingArticle, setEditingArticle] = useState(null);
   const [previewingArticle, setPreviewingArticle] = useState(null);
@@ -474,15 +474,57 @@ const AdminDashboardView = ({ onNavigatePublic }) => {
           }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
               <div>
-                <h3 style={{ fontSize: '18px', fontWeight: '800', color: '#0f172a', margin: 0 }}>
-                  📝 Manajemen CRUD Artikel di Seluruh Kategori
-                </h3>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                  <h3 style={{ fontSize: '18px', fontWeight: '800', color: '#0f172a', margin: 0 }}>
+                    📝 Manajemen CRUD Artikel di Seluruh Kategori
+                  </h3>
+                  <span style={{
+                    fontSize: '11px',
+                    fontWeight: '700',
+                    color: isArticlesDbConnected ? '#15803d' : '#854d0e',
+                    backgroundColor: isArticlesDbConnected ? '#dcfce7' : '#fef9c3',
+                    border: `1px solid ${isArticlesDbConnected ? '#86efac' : '#fde047'}`,
+                    padding: '3px 10px',
+                    borderRadius: '20px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px'
+                  }}>
+                    <span style={{
+                      width: '6px',
+                      height: '6px',
+                      borderRadius: '50%',
+                      backgroundColor: isArticlesDbConnected ? '#22c55e' : '#eab308'
+                    }} />
+                    {isArticlesDbConnected ? `Database MySQL (artikel_pengetahuan): ${allArticles.length} Artikel` : `Sinkronisasi Lokal (${allArticles.length} Artikel)`}
+                  </span>
+                </div>
                 <span style={{ fontSize: '12px', color: '#64748b' }}>
-                  Tambah artikel baru, unggah foto/gambar dari perangkat (IndexedDB), edit konten, atau hapus artikel.
+                  Tambah artikel baru, unggah foto/gambar dari perangkat, edit konten, atau hapus artikel (tersinkron live ke tabel artikel_pengetahuan MySQL).
                 </span>
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={syncArticlesWithDatabase}
+                  title="Sinkronkan Ulang dengan Database MySQL"
+                  style={{
+                    padding: '10px 14px',
+                    borderRadius: '10px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#ffffff',
+                    color: '#334155',
+                    fontSize: '12.5px',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px'
+                  }}
+                >
+                  🔄 Refresh DB
+                </button>
                 <button
                   type="button"
                   onClick={handleOpenCreateArticle}

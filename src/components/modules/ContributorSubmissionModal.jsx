@@ -7,7 +7,7 @@ import { Edit3, PenTool, Eye, FileText, Upload, CheckCircle } from 'lucide-react
 const CATEGORIES_LIST = [
   'Sejarah & Peninggalan',
   'Masyarakat & Adat',
-  'Bahasa & Aksara',
+  'Bahasa & Sastra',
   'Tokoh',
   'Seni & Tradisi',
   'Kuliner Tradisional',
