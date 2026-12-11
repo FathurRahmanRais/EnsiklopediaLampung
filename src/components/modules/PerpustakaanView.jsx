@@ -20,7 +20,7 @@ const parseSizeInKB = (sizeStr) => {
 
 const PerpustakaanView = () => {
   const { isAdmin } = useAdminAuth();
-  const { books, addBook, updateBook, deleteBook, syncWithDatabase, isDbConnected, loading } = usePdfBooks();
+  const { books, addBook, updateBook, deleteBook, syncWithDatabase, isDbConnected, pendingCount, loading } = usePdfBooks();
 
   const [filterKat, setFilterKat] = useState('Semua');
   const [sortBy, setSortBy] = useState('default');
@@ -31,6 +31,8 @@ const PerpustakaanView = () => {
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingBook, setEditingBook] = useState(null);
   const [feedbackMsg, setFeedbackMsg] = useState('');
+  const [feedbackType, setFeedbackType] = useState('success');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [selectedFileName, setSelectedFileName] = useState('');
   const [selectedFileObject, setSelectedFileObject] = useState(null);
   const fileInputRef = React.useRef(null);
@@ -63,7 +65,9 @@ const PerpustakaanView = () => {
     'Flora & Fauna',
     'Warisan & Cagar Budaya',
     'Oleh-Oleh Khas',
-    'Pendidikan & Sains'
+    'Pendidikan & Sains',
+    'Lampung Masa Depan',
+    'Ekonomi & PDRB'
   ];
 
   const processedDocs = useMemo(() => {
@@ -166,7 +170,7 @@ const PerpustakaanView = () => {
     const file = e.target.files[0];
     if (!file) return;
 
-    if (file.type !== 'application/pdf' && !file.name.endsWith('.pdf')) {
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
       alert('Mohon pilih file berformat PDF (.pdf)');
       return;
     }
@@ -174,50 +178,74 @@ const PerpustakaanView = () => {
     setSelectedFileObject(file);
 
     const sizeInMB = file.size / (1024 * 1024);
-    const sizeString = sizeInMB >= 1 ? `${sizeInMB.toFixed(1)} MB` : `${(file.size / 1024).toFixed(0)} KB`;
+    const sizeString = sizeInMB >= 1 ? `${sizeInMB.toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`;
     setSelectedFileName(file.name);
 
-    let newTitle = formData.judul;
-    if (!newTitle.trim()) {
-      newTitle = file.name.replace(/\.pdf$/i, '').replace(/[-_]/g, ' ');
-      newTitle = newTitle.replace(/\b\w/g, c => c.toUpperCase());
-    }
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      setFormData(prev => ({
+    setFormData(prev => {
+      let newTitle = prev.judul;
+      if (!newTitle.trim()) {
+        newTitle = file.name.replace(/\.pdf$/i, '').replace(/[-_]/g, ' ');
+        newTitle = newTitle.replace(/\b\w/g, c => c.toUpperCase());
+      }
+      return {
         ...prev,
         judul: newTitle,
-        ukuran: sizeString,
-        filePdf: event.target.result
-      }));
-    };
-    reader.readAsDataURL(file);
+        ukuran: sizeString
+      };
+    });
+  };
+
+  const showToast = (msg, type = 'success') => {
+    setFeedbackType(type);
+    setFeedbackMsg(msg);
+    setTimeout(() => setFeedbackMsg(''), 5500);
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.judul.trim() || !formData.ringkasan.trim()) return;
+    if (!formData.judul.trim() || !formData.ringkasan.trim() || isSubmitting) return;
 
-    if (editingBook) {
-      await updateBook(editingBook.id, formData, selectedFileObject);
-      setFeedbackMsg('✅ Buku referensi PDF berhasil diperbarui di database MySQL & repositori!');
-    } else {
-      await addBook(formData, selectedFileObject);
-      setFeedbackMsg('✅ Buku referensi PDF baru berhasil ditambahkan dan tersimpan ke database MySQL!');
+    setIsSubmitting(true);
+    try {
+      const result = editingBook
+        ? await updateBook(editingBook.id, formData, selectedFileObject)
+        : await addBook(formData, selectedFileObject);
+
+      if (!result || !result.success) {
+        showToast(`❌ Gagal menyimpan buku: ${result?.error || 'Terjadi kesalahan saat mengunggah PDF.'}`, 'error');
+        return;
+      }
+
+      if (result.syncedToDb) {
+        showToast(
+          editingBook
+            ? '✅ Buku referensi PDF berhasil diperbarui di database MySQL & server!'
+            : '✅ Buku referensi PDF baru berhasil diunggah dan tersimpan ke database MySQL!',
+          'success'
+        );
+      } else {
+        showToast(
+          `⚠️ Database MySQL sedang tidak terhubung (${result.error || 'offline'}). Buku disimpan sementara di browser dan akan otomatis disinkronkan saat database aktif.`,
+          'warning'
+        );
+      }
+
+      setShowAddModal(false);
+      setSelectedFileName('');
+      setSelectedFileObject(null);
+    } finally {
+      setIsSubmitting(false);
     }
-
-    setShowAddModal(false);
-    setSelectedFileName('');
-    setSelectedFileObject(null);
-    setTimeout(() => setFeedbackMsg(''), 4000);
   };
 
   const handleDelete = async (id, judul) => {
     if (window.confirm(`Apakah Anda yakin ingin menghapus buku referensi "${judul}"?`)) {
-      await deleteBook(id);
-      setFeedbackMsg('🗑️ Buku referensi PDF telah dihapus dari database MySQL dan repositori.');
-      setTimeout(() => setFeedbackMsg(''), 4000);
+      const result = await deleteBook(id);
+      if (result?.syncedToDb) {
+        showToast('🗑️ Buku referensi PDF telah dihapus dari database MySQL dan repositori.', 'success');
+      } else {
+        showToast('⚠️ Buku dihapus dari tampilan lokal dan dijadwalkan untuk dihapus di MySQL saat database terhubung.', 'warning');
+      }
     }
   };
 
@@ -266,10 +294,13 @@ const PerpustakaanView = () => {
                     backgroundColor: isDbConnected ? '#22c55e' : '#eab308',
                     display: 'inline-block'
                   }} />
-                  {isDbConnected ? `Database MySQL Terhubung (${books.length} Buku)` : `Sinkronisasi Lokal (${books.length} Buku)`}
+                  {isDbConnected
+                    ? `Database MySQL Terhubung (${books.length} Buku)`
+                    : `Mode Lokal / DB Offline (${books.length} Buku${pendingCount > 0 ? ` • ${pendingCount} Menunggu Sinkron` : ''})`}
                 </span>
                 <button
                   onClick={syncWithDatabase}
+                  disabled={loading}
                   title="Sinkronkan Ulang dengan Database MySQL"
                   style={{
                     background: 'rgba(255,255,255,0.12)',
@@ -277,15 +308,16 @@ const PerpustakaanView = () => {
                     color: '#ffffff',
                     padding: '4px 10px',
                     borderRadius: '6px',
-                    cursor: 'pointer',
+                    cursor: loading ? 'wait' : 'pointer',
                     fontSize: '11px',
                     fontWeight: '700',
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '4px'
+                    gap: '4px',
+                    opacity: loading ? 0.7 : 1
                   }}
                 >
-                  🔄 Refresh DB
+                  {loading ? '⏳ Menyinkronkan...' : '🔄 Refresh DB'}
                 </button>
               </>
             ) : (
@@ -364,7 +396,15 @@ const PerpustakaanView = () => {
 
       {/* Feedback Toast Message */}
       {feedbackMsg && (
-        <div style={{ padding: '12px 16px', borderRadius: '10px', backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', color: '#047857', fontSize: '13px', fontWeight: '700' }}>
+        <div style={{
+          padding: '12px 16px',
+          borderRadius: '10px',
+          backgroundColor: feedbackType === 'error' ? '#fef2f2' : feedbackType === 'warning' ? '#fffbeb' : '#ecfdf5',
+          border: `1px solid ${feedbackType === 'error' ? '#fecaca' : feedbackType === 'warning' ? '#fde68a' : '#a7f3d0'}`,
+          color: feedbackType === 'error' ? '#b91c1c' : feedbackType === 'warning' ? '#92400e' : '#047857',
+          fontSize: '13px',
+          fontWeight: '700'
+        }}>
           {feedbackMsg}
         </div>
       )}
@@ -1064,14 +1104,27 @@ const PerpustakaanView = () => {
               </div>
 
               <div>
-                <label style={{ fontSize: '12px', fontWeight: '700', color: '#334155' }}>Path File PDF / Link Dokumen:</label>
+                <label style={{ fontSize: '12px', fontWeight: '700', color: '#334155' }}>
+                  Path File PDF / Link Dokumen {selectedFileObject ? '(Otomatis dibuat di server saat upload)' : ''}:
+                </label>
                 <input
                   type="text"
-                  placeholder="/pdf/nama_file_buku.pdf"
-                  value={formData.filePdf}
+                  placeholder={selectedFileObject ? `Akan diunggah otomatis: ${selectedFileName}` : '/pdf/nama_file_buku.pdf'}
+                  value={selectedFileObject ? `File siap diunggah ke server: ${selectedFileName}` : formData.filePdf}
                   onChange={(e) => setFormData({ ...formData, filePdf: e.target.value })}
-                  required
-                  style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #cbd5e1', marginTop: '4px', fontSize: '12.5px', outline: 'none' }}
+                  readOnly={!!selectedFileObject}
+                  required={!selectedFileObject}
+                  style={{
+                    width: '100%',
+                    padding: '10px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    marginTop: '4px',
+                    fontSize: '12.5px',
+                    outline: 'none',
+                    backgroundColor: selectedFileObject ? '#f5f3ff' : '#ffffff',
+                    color: selectedFileObject ? '#5b21b6' : '#0f172a'
+                  }}
                 />
               </div>
 
@@ -1097,9 +1150,10 @@ const PerpustakaanView = () => {
                 </button>
                 <button
                   type="submit"
-                  style={{ padding: '8px 20px', borderRadius: '8px', backgroundColor: '#7c3aed', color: '#ffffff', border: 'none', fontWeight: '700', cursor: 'pointer', fontSize: '12.5px' }}
+                  disabled={isSubmitting}
+                  style={{ padding: '8px 20px', borderRadius: '8px', backgroundColor: '#7c3aed', color: '#ffffff', border: 'none', fontWeight: '700', cursor: isSubmitting ? 'wait' : 'pointer', fontSize: '12.5px', opacity: isSubmitting ? 0.75 : 1 }}
                 >
-                  {editingBook ? 'Simpan Perubahan' : 'Tambah Buku PDF'}
+                  {isSubmitting ? '⏳ Mengunggah ke Database...' : (editingBook ? 'Simpan Perubahan' : 'Tambah Buku PDF')}
                 </button>
               </div>
             </form>

@@ -15,6 +15,8 @@ const PdfCategoryWidget = ({ categoryName, title = 'Buku Referensi & Pustaka Dig
   const [showAdminLogin, setShowAdminLogin] = useState(false);
   const [editingBook, setEditingBook] = useState(null);
   const [feedbackMsg, setFeedbackMsg] = useState('');
+  const [feedbackType, setFeedbackType] = useState('success');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [selectedFileName, setSelectedFileName] = useState('');
   const [selectedFileObject, setSelectedFileObject] = useState(null);
 
@@ -132,43 +134,40 @@ const PdfCategoryWidget = ({ categoryName, title = 'Buku Referensi & Pustaka Dig
     setShowAddModal(true);
   };
 
-  // Handle PDF file selection & conversion
+  // Handle PDF file selection without converting huge files to Base64 in React state
   const handlePdfFileChange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
 
-    if (file.type !== 'application/pdf' && !file.name.endsWith('.pdf')) {
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
       alert('Mohon pilih file berformat PDF (.pdf)');
       return;
     }
 
-    // Keep raw File object for quota-free IndexedDB storage
     setSelectedFileObject(file);
 
-    // Auto calculate file size string
     const sizeInMB = file.size / (1024 * 1024);
-    const sizeString = sizeInMB >= 1 ? `${sizeInMB.toFixed(1)} MB` : `${(file.size / 1024).toFixed(0)} KB`;
+    const sizeString = sizeInMB >= 1 ? `${sizeInMB.toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`;
     setSelectedFileName(file.name);
 
-    // Derive title if empty
-    let newTitle = formData.judul;
-    if (!newTitle.trim()) {
-      newTitle = file.name.replace(/\.pdf$/i, '').replace(/[-_]/g, ' ');
-      // Capitalize words
-      newTitle = newTitle.replace(/\b\w/g, c => c.toUpperCase());
-    }
-
-    // Convert file to Data URL fallback
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      setFormData(prev => ({
+    setFormData(prev => {
+      let newTitle = prev.judul;
+      if (!newTitle.trim()) {
+        newTitle = file.name.replace(/\.pdf$/i, '').replace(/[-_]/g, ' ');
+        newTitle = newTitle.replace(/\b\w/g, c => c.toUpperCase());
+      }
+      return {
         ...prev,
         judul: newTitle,
-        ukuran: sizeString,
-        filePdf: event.target.result // Base64 Data URL fallback
-      }));
-    };
-    reader.readAsDataURL(file);
+        ukuran: sizeString
+      };
+    });
+  };
+
+  const showToast = (msg, type = 'success') => {
+    setFeedbackType(type);
+    setFeedbackMsg(msg);
+    setTimeout(() => setFeedbackMsg(''), 5500);
   };
 
   const handleSubmit = async (e) => {
@@ -179,34 +178,56 @@ const PdfCategoryWidget = ({ categoryName, title = 'Buku Referensi & Pustaka Dig
       return;
     }
 
-    if (!formData.judul.trim() || !formData.ringkasan.trim()) {
-      alert('Mohon isi Judul dan Ringkasan buku referensi.');
+    if (!formData.judul.trim() || !formData.ringkasan.trim() || isSubmitting) {
+      if (!isSubmitting) alert('Mohon isi Judul dan Ringkasan buku referensi.');
       return;
     }
 
-    if (editingBook) {
-      await updateBook(editingBook.id, formData, selectedFileObject);
-      setFeedbackMsg('✅ Buku referensi PDF berhasil diperbarui oleh Admin!');
-    } else {
-      await addBook(formData, selectedFileObject);
-      setFeedbackMsg('✅ Buku referensi PDF baru berhasil diunggah oleh Admin!');
-    }
+    setIsSubmitting(true);
+    try {
+      const result = editingBook
+        ? await updateBook(editingBook.id, formData, selectedFileObject)
+        : await addBook(formData, selectedFileObject);
 
-    setShowAddModal(false);
-    setSelectedFileName('');
-    setSelectedFileObject(null);
-    setTimeout(() => setFeedbackMsg(''), 4000);
+      if (!result || !result.success) {
+        showToast(`❌ Gagal menyimpan buku: ${result?.error || 'Terjadi kesalahan saat mengunggah PDF.'}`, 'error');
+        return;
+      }
+
+      if (result.syncedToDb) {
+        showToast(
+          editingBook
+            ? '✅ Buku referensi PDF berhasil diperbarui di database MySQL & server!'
+            : '✅ Buku referensi PDF baru berhasil diunggah dan tersimpan ke database MySQL!',
+          'success'
+        );
+      } else {
+        showToast(
+          `⚠️ Database MySQL sedang tidak terhubung (${result.error || 'offline'}). Buku disimpan sementara di browser dan akan otomatis disinkronkan saat database aktif.`,
+          'warning'
+        );
+      }
+
+      setShowAddModal(false);
+      setSelectedFileName('');
+      setSelectedFileObject(null);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleDelete = (id, judul) => {
+  const handleDelete = async (id, judul) => {
     if (!isAdmin) {
       setShowAdminLogin(true);
       return;
     }
     if (window.confirm(`Apakah Anda yakin ingin menghapus buku referensi "${judul}"?`)) {
-      deleteBook(id);
-      setFeedbackMsg('🗑️ Buku referensi PDF telah dihapus oleh Admin.');
-      setTimeout(() => setFeedbackMsg(''), 4000);
+      const result = await deleteBook(id);
+      if (result?.syncedToDb) {
+        showToast('🗑️ Buku referensi PDF telah dihapus dari database MySQL.', 'success');
+      } else {
+        showToast('⚠️ Buku dihapus dari tampilan lokal dan dijadwalkan untuk dihapus di MySQL saat database terhubung.', 'warning');
+      }
     }
   };
 
@@ -313,7 +334,15 @@ const PdfCategoryWidget = ({ categoryName, title = 'Buku Referensi & Pustaka Dig
 
       {/* Feedback Toast Message */}
       {feedbackMsg && (
-        <div style={{ padding: '10px 14px', borderRadius: '8px', backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', color: '#047857', fontSize: '12.5px', fontWeight: '700' }}>
+        <div style={{
+          padding: '10px 14px',
+          borderRadius: '8px',
+          backgroundColor: feedbackType === 'error' ? '#fef2f2' : feedbackType === 'warning' ? '#fffbeb' : '#ecfdf5',
+          border: `1px solid ${feedbackType === 'error' ? '#fecaca' : feedbackType === 'warning' ? '#fde68a' : '#a7f3d0'}`,
+          color: feedbackType === 'error' ? '#b91c1c' : feedbackType === 'warning' ? '#92400e' : '#047857',
+          fontSize: '12.5px',
+          fontWeight: '700'
+        }}>
           {feedbackMsg}
         </div>
       )}
@@ -605,6 +634,8 @@ const PdfCategoryWidget = ({ categoryName, title = 'Buku Referensi & Pustaka Dig
                     <option value="Warisan & Cagar Budaya">Warisan & Cagar Budaya</option>
                     <option value="Oleh-Oleh Khas">Oleh-Oleh Khas</option>
                     <option value="Pendidikan & Sains">Pendidikan & Sains</option>
+                    <option value="Lampung Masa Depan">Lampung Masa Depan</option>
+                    <option value="Ekonomi & PDRB">Ekonomi & PDRB</option>
                   </select>
                 </div>
 
@@ -621,14 +652,27 @@ const PdfCategoryWidget = ({ categoryName, title = 'Buku Referensi & Pustaka Dig
               </div>
 
               <div>
-                <label style={{ fontSize: '12px', fontWeight: '700', color: '#334155' }}>Path File / Data URL PDF:</label>
+                <label style={{ fontSize: '12px', fontWeight: '700', color: '#334155' }}>
+                  Path File PDF {selectedFileObject ? '(Otomatis dibuat di server saat upload)' : ''}:
+                </label>
                 <input
                   type="text"
-                  placeholder="/pdf/nama_file_buku.pdf atau Data URL"
-                  value={formData.filePdf}
+                  placeholder={selectedFileObject ? `Akan diunggah otomatis: ${selectedFileName}` : '/pdf/nama_file_buku.pdf'}
+                  value={selectedFileObject ? `File siap diunggah ke server: ${selectedFileName}` : formData.filePdf}
                   onChange={(e) => setFormData({ ...formData, filePdf: e.target.value })}
-                  required
-                  style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #cbd5e1', marginTop: '4px', fontSize: '12px', outline: 'none' }}
+                  readOnly={!!selectedFileObject}
+                  required={!selectedFileObject}
+                  style={{
+                    width: '100%',
+                    padding: '10px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    marginTop: '4px',
+                    fontSize: '12px',
+                    outline: 'none',
+                    backgroundColor: selectedFileObject ? '#eff6ff' : '#ffffff',
+                    color: selectedFileObject ? '#1e40af' : '#0f172a'
+                  }}
                 />
               </div>
 
@@ -654,9 +698,10 @@ const PdfCategoryWidget = ({ categoryName, title = 'Buku Referensi & Pustaka Dig
                 </button>
                 <button
                   type="submit"
-                  style={{ padding: '8px 20px', borderRadius: '8px', backgroundColor: '#1d4ed8', color: '#ffffff', border: 'none', fontWeight: '700', cursor: 'pointer', fontSize: '12.5px' }}
+                  disabled={isSubmitting}
+                  style={{ padding: '8px 20px', borderRadius: '8px', backgroundColor: '#1d4ed8', color: '#ffffff', border: 'none', fontWeight: '700', cursor: isSubmitting ? 'wait' : 'pointer', fontSize: '12.5px', opacity: isSubmitting ? 0.75 : 1 }}
                 >
-                  {editingBook ? 'Simpan Perubahan' : 'Simpan & Upload PDF'}
+                  {isSubmitting ? '⏳ Mengunggah ke Database...' : (editingBook ? 'Simpan Perubahan' : 'Simpan & Upload PDF')}
                 </button>
               </div>
             </form>

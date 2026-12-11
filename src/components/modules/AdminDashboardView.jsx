@@ -293,7 +293,7 @@ const AdminDashboardView = ({ onNavigatePublic }) => {
                     <td style={{ padding: '10px' }}>
                       {art.filePdf ? (
                         <button
-                          onClick={() => handlePreviewPdf(art.filePdf, art.judul)}
+                          onClick={() => handlePreviewPdf({ id: art.id, filePdf: art.filePdf, judul: art.judul })}
                           style={{ border: 'none', background: 'none', color: '#2563eb', cursor: 'pointer', fontWeight: '700', fontSize: '12px' }}
                         >
                           📄 Lihat PDF

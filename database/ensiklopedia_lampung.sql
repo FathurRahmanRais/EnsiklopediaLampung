@@ -944,7 +944,7 @@ CREATE TABLE `buku_referensi_pdf` (
   KEY `fk_pdf_kategori` (`kategori_id`),
   KEY `fk_pdf_penulis` (`penulis_id`),
   KEY `fk_pdf_penerbit` (`penerbit_id`),
-  CONSTRAINT `fk_pdf_buku` FOREIGN KEY (`buku_id`) REFERENCES `artikel_pengetahuan` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_pdf_buku` FOREIGN KEY (`buku_id`) REFERENCES `buku_lampung` (`id`) ON DELETE SET NULL,
   CONSTRAINT `fk_pdf_kategori` FOREIGN KEY (`kategori_id`) REFERENCES `kategori_buku` (`id`) ON DELETE SET NULL,
   CONSTRAINT `fk_pdf_penulis` FOREIGN KEY (`penulis_id`) REFERENCES `penulis` (`id`) ON DELETE SET NULL,
   CONSTRAINT `fk_pdf_penerbit` FOREIGN KEY (`penerbit_id`) REFERENCES `penerbit` (`id`) ON DELETE SET NULL
@@ -956,7 +956,7 @@ INSERT INTO `buku_referensi_pdf` (`id`, `buku_id`, `kategori_id`, `penulis_id`, 
 ('pdf-3', 3, 6, 6, 9, 'Warisan Kuliner Khas Lampung: Resep & Nilai Filosofis', 'Prof. Admi Syarif, Ph.D.', 2026, 'Kuliner Tradisional', 'Lampung Culture Heritage Institute', '5.1 MB', '/pdf/Kuliner_Lampung_Admi_Syarif.pdf', 'Kajian akademik mengenai asal-usul Seruit, Gulai Taboh, Sekubal, serta tata cara Nyeruit dalam persaudaraan Lampung.', 0, 190),
 ('pdf-4', 4, 9, 6, 6, 'Inventarisasi Kudapan & Minuman Tradisional Lampung', 'Prof. Admi Syarif, Ph.D.', 2026, 'Kudapan Kue dan Minuman Khas Lampung', 'Prof. Admi Syarif, Ph.D. Press & Unila', '4.8 MB', '/pdf/Kuliner_dan_Kudapan_Lampung.pdf', 'Katalog resep autentik dan analisis sejarah kue Tat, Bebai Makhing, Babang, Lempok Durian, Sekubal, dan Es Serbat Kweni.', 0, 280),
 ('pdf-5', 5, 2, 8, 2, 'Etnografi Masyarakat Adat Pepadun & Saibatin Lampung', 'Dr. Mukhlis Basri, M.Si.', 2021, 'Tentang Lampung', 'Universitas Lampung Press', '4.2 MB', '/pdf/Etnografi_Masyarakat_Adat_Lampung.pdf', 'Studi mendalam tata kelola adat, sistem kepemimpinan pepadun (Begawi), serta hierarki keadatana Saibatin.', 0, 410),
-('pdf-6', 6, 4, 9, 10, 'Biografi Pahlawan Nasional Radin Inten II (1834-1856)', 'Drs. Suparman Kromo', 2020, 'Tokoh & Peneliti Lampung', 'Dinas Kebudayaan Provinsi Lampung', '3.8 MB', '/pdf/Biografi_Radin_Inten_II.pdf', 'Rekaman sejarah perlawanan Benteng Cempaka Radin Inten II melawan agresi kolonial Belanda di Lampung Selatan.', 0, 530),
+('pdf-6', 6, 4, 9, 10, 'Biografi Pahlawan Nasional Radin Inten II (1834-1856)', 'Drs. Suparman Kromo', 2020, 'Tokoh', 'Dinas Kebudayaan Provinsi Lampung', '3.8 MB', '/pdf/Biografi_Radin_Inten_II.pdf', 'Rekaman sejarah perlawanan Benteng Cempaka Radin Inten II melawan agresi kolonial Belanda di Lampung Selatan.', 0, 530),
 ('pdf-7', 7, 8, 10, 11, 'Atlas Wisata Bahari & Geowisata Lampung', 'Dinas Pariwisata & Ekonomi Kreatif Lampung', 2024, 'Wisata & Geowisata', 'Lampung Tourism Board', '7.5 MB', '/pdf/Atlas_Wisata_Lampung.pdf', 'Panduan destinasi unggulan Pahawang, Gigi Hiu, Teluk Kiluan, Tanjung Setia Krui, serta rute geowisata Krakatau.', 0, 215),
 ('pdf-8', 8, 13, 11, 12, 'Konservasi Taman Nasional Way Kambas & Ekosistem Hutan', 'Balai Taman Nasional Way Kambas', 2023, 'Alam & Lingkungan', 'Kementerian LHK RI', '5.8 MB', '/pdf/Konservasi_Way_Kambas.pdf', 'Riset perlindungan habitat Gajah & Badak Sumatra, keanekaragaman hayati rawa air tawar, dan restorasi hutan.', 0, 175),
 ('pdf-9', 9, 17, 12, 13, 'Katalog Cagar Budaya & Situs Megalitikum Lampung', 'Balai Pelestarian Kebudayaan Wilayah VII', 2022, 'Warisan & Cagar Budaya', 'Kemendikbudristek RI', '6.1 MB', '/pdf/Katalog_Cagar_Budaya_Lampung.pdf', 'Dokumentasi Situs Pugung Raharjo, Batu Brak Liwa, Prasasti Palas Pasemah, dan Arsitektur Nuwo Sesat.', 0, 160),
@@ -1042,7 +1042,7 @@ CREATE TABLE `sitasi_buku` (
   `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `fk_sitasi_buku` (`buku_id`),
-  CONSTRAINT `fk_sitasi_buku` FOREIGN KEY (`buku_id`) REFERENCES `artikel_pengetahuan` (`id`) ON DELETE CASCADE
+  CONSTRAINT `fk_sitasi_buku` FOREIGN KEY (`buku_id`) REFERENCES `buku_lampung` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT INTO `sitasi_buku` (`buku_id`, `format_apa`, `format_mla`, `format_bibtex`) VALUES

@@ -15,10 +15,10 @@ import {
   FLORA_FAUNA_DATA,
   WARISAN_BUDAYA_DATA,
   WISATA_DATA,
-  PENDIDIKAN_SAINS_DATA,
-  PERPUSTAKAAN_DIGITAL_DATA
+  PENDIDIKAN_SAINS_DATA
 } from '@/data/ensiklopediaData';
 import { useArticles } from '@/features/hooks/useArticles';
+import usePdfBooks from '@/features/hooks/usePdfBooks';
 
 // Safe string normalization helpers
 const safeStr = (val) => (val !== undefined && val !== null ? String(val) : '');
@@ -28,6 +28,7 @@ const SearchModal = ({ isOpen, onClose, onSelectItem }) => {
   const [query, setQuery] = useState('');
   const inputRef = useRef(null);
   const { articles: customArticles } = useArticles();
+  const { books: pdfBooks } = usePdfBooks();
 
   // Focus input on open & clear query on close
   useEffect(() => {
@@ -257,10 +258,10 @@ const SearchModal = ({ isOpen, onClose, onSelectItem }) => {
         });
       }
 
-      // 14. Dokumen Digital / Perpustakaan
-      if (Array.isArray(PERPUSTAKAAN_DIGITAL_DATA)) {
-        PERPUSTAKAAN_DIGITAL_DATA.forEach(item => {
-          if (safeIncludes(item?.judul, q) || safeIncludes(item?.penulis, q) || safeIncludes(item?.ringkasan, q) || safeIncludes(item?.penerbit, q)) {
+      // 14. Dokumen Digital / Perpustakaan (tersinkronisasi dengan Database MySQL)
+      if (Array.isArray(pdfBooks)) {
+        pdfBooks.forEach(item => {
+          if (safeIncludes(item?.judul, q) || safeIncludes(item?.penulis, q) || safeIncludes(item?.ringkasan, q) || safeIncludes(item?.penerbit, q) || safeIncludes(item?.kategori, q)) {
             results.push({
               type: 'Dokumen Digital',
               title: safeStr(item?.judul),
@@ -291,7 +292,7 @@ const SearchModal = ({ isOpen, onClose, onSelectItem }) => {
 
     // Limit maximum results for swift DOM rendering
     return results.slice(0, 50);
-  }, [query, customArticles]);
+  }, [query, customArticles, pdfBooks]);
 
   if (!isOpen) return null;
 

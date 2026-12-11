@@ -1,5 +1,5 @@
 // Helper utility for storing and retrieving PDF Blobs using IndexedDB
-// This prevents localStorage QuotaExceededError when uploading large PDF files.
+// Serves as offline fallback cache when server storage is unavailable.
 
 const DB_NAME = 'EnsiklopediaPdfDB';
 const DB_VERSION = 1;
@@ -114,37 +114,74 @@ export const dataURLtoBlob = (dataurl) => {
 };
 
 /**
+ * Resolve the best available PDF URL for a document:
+ * 1. If the document has a verified server file (fileExistsOnServer === true), use it directly.
+ * 2. Otherwise check IndexedDB for a local Blob/DataURL (for offline / legacy uploads).
+ * 3. Fall back to doc.filePdf URL/DataURL.
+ */
+const resolvePdfSource = async (docOrUrl) => {
+  if (typeof docOrUrl === 'string') {
+    if (docOrUrl.startsWith('indexeddb://')) {
+      const id = docOrUrl.replace('indexeddb://', '');
+      const blob = await getPdfFileFromDB(id);
+      if (blob instanceof Blob) return { url: URL.createObjectURL(blob), isObjectUrl: true };
+      if (typeof blob === 'string' && blob.startsWith('data:')) {
+        const converted = dataURLtoBlob(blob);
+        if (converted) return { url: URL.createObjectURL(converted), isObjectUrl: true };
+      }
+    }
+    return { url: docOrUrl, isObjectUrl: false };
+  }
+
+  const doc = docOrUrl || {};
+  const filePdf = doc.filePdf || doc.file_pdf || '';
+
+  // 1. Prefer verified server file so updated uploads are never shadowed by stale IndexedDB blobs
+  if (doc.fileExistsOnServer && filePdf && !filePdf.startsWith('data:') && !filePdf.startsWith('indexeddb://')) {
+    return { url: filePdf, isObjectUrl: false };
+  }
+
+  // 2. Check IndexedDB by doc.id (or indexeddb:// reference)
+  const lookupId = filePdf.startsWith('indexeddb://') ? filePdf.replace('indexeddb://', '') : doc.id;
+  if (lookupId) {
+    const blobFromDB = await getPdfFileFromDB(lookupId);
+    if (blobFromDB) {
+      if (blobFromDB instanceof Blob) {
+        return { url: URL.createObjectURL(blobFromDB), isObjectUrl: true };
+      }
+      if (typeof blobFromDB === 'string' && blobFromDB.startsWith('data:')) {
+        const convertedBlob = dataURLtoBlob(blobFromDB);
+        if (convertedBlob) return { url: URL.createObjectURL(convertedBlob), isObjectUrl: true };
+      }
+    }
+  }
+
+  // 3. Data URL or standard server path fallback
+  if (filePdf.startsWith('data:application/pdf')) {
+    const convertedBlob = dataURLtoBlob(filePdf);
+    if (convertedBlob) {
+      return { url: URL.createObjectURL(convertedBlob), isObjectUrl: true };
+    }
+    return { url: filePdf, isObjectUrl: false };
+  }
+
+  return {
+    url: filePdf || '/pdf/Sejarah_dan_Kebudayaan_Lampung.pdf',
+    isObjectUrl: false
+  };
+};
+
+/**
  * Safe download utility for PDF documents
  */
 export const handleDownloadPdf = async (doc) => {
-  let objectUrl = null;
   try {
-    // 1. Try to get Blob from IndexedDB
-    const blobFromDB = await getPdfFileFromDB(doc.id);
-    if (blobFromDB) {
-      if (blobFromDB instanceof Blob) {
-        objectUrl = URL.createObjectURL(blobFromDB);
-      } else if (typeof blobFromDB === 'string' && blobFromDB.startsWith('data:')) {
-        const convertedBlob = dataURLtoBlob(blobFromDB);
-        if (convertedBlob) objectUrl = URL.createObjectURL(convertedBlob);
-      }
-    }
+    const { url: objectUrl, isObjectUrl } = await resolvePdfSource(doc);
 
-    // 2. If not in IndexedDB, check if filePdf is Data URL or standard path
-    if (!objectUrl) {
-      if (doc.filePdf && doc.filePdf.startsWith('data:application/pdf')) {
-        const convertedBlob = dataURLtoBlob(doc.filePdf);
-        if (convertedBlob) {
-          objectUrl = URL.createObjectURL(convertedBlob);
-        } else {
-          objectUrl = doc.filePdf;
-        }
-      } else {
-        objectUrl = doc.filePdf || '/pdf/Sejarah_dan_Kebudayaan_Lampung.pdf';
-      }
-    }
+    const cleanFileName = ((typeof doc === 'object' && doc?.judul) || 'Dokumen_PDF')
+      .replace(/[^a-zA-Z0-9\s-_]/g, '')
+      .replace(/\s+/g, '_');
 
-    const cleanFileName = (doc.judul || 'Dokumen_PDF').replace(/[^a-zA-Z0-9\s-_]/g, '').replace(/\s+/g, '_');
     const link = document.createElement('a');
     link.href = objectUrl;
     link.download = `${cleanFileName}.pdf`;
@@ -152,13 +189,13 @@ export const handleDownloadPdf = async (doc) => {
     link.click();
     document.body.removeChild(link);
 
-    if (objectUrl.startsWith('blob:')) {
+    if (isObjectUrl && objectUrl.startsWith('blob:')) {
       setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
     }
   } catch (err) {
     console.error('Error saat mendownload dokumen PDF:', err);
     alert('Terjadi kesalahan saat mendownload PDF. Mencoba membuka dokumen di tab baru...');
-    if (doc.filePdf) {
+    if (doc && doc.filePdf) {
       window.open(doc.filePdf, '_blank');
     }
   }
@@ -168,35 +205,18 @@ export const handleDownloadPdf = async (doc) => {
  * Safe preview utility for opening PDF documents in browser viewer tab
  */
 export const handlePreviewPdf = async (doc) => {
-  let objectUrl = null;
   try {
-    const blobFromDB = await getPdfFileFromDB(doc.id);
-    if (blobFromDB) {
-      if (blobFromDB instanceof Blob) {
-        objectUrl = URL.createObjectURL(blobFromDB);
-      } else if (typeof blobFromDB === 'string' && blobFromDB.startsWith('data:')) {
-        const convertedBlob = dataURLtoBlob(blobFromDB);
-        if (convertedBlob) objectUrl = URL.createObjectURL(convertedBlob);
-      }
-    }
-
-    if (!objectUrl) {
-      if (doc.filePdf && doc.filePdf.startsWith('data:application/pdf')) {
-        const convertedBlob = dataURLtoBlob(doc.filePdf);
-        if (convertedBlob) {
-          objectUrl = URL.createObjectURL(convertedBlob);
-        } else {
-          objectUrl = doc.filePdf;
-        }
-      } else {
-        objectUrl = doc.filePdf || '/pdf/Sejarah_dan_Kebudayaan_Lampung.pdf';
-      }
-    }
-
+    const { url: objectUrl, isObjectUrl } = await resolvePdfSource(doc);
     window.open(objectUrl, '_blank');
+
+    if (isObjectUrl && objectUrl.startsWith('blob:')) {
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+    }
   } catch (err) {
     console.error('Error saat membaca dokumen PDF:', err);
-    if (doc.filePdf) {
+    if (typeof doc === 'string') {
+      window.open(doc, '_blank');
+    } else if (doc && doc.filePdf) {
       window.open(doc.filePdf, '_blank');
     }
   }

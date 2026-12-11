@@ -1,6 +1,17 @@
 import { useState, useEffect, useCallback } from 'react';
 import { PERPUSTAKAAN_DIGITAL_DATA } from '@/data/ensiklopediaData';
-import { savePdfFileToDB, deletePdfFileFromDB } from '@/utils/pdfStorage';
+import {
+  savePdfFileToDB,
+  getPdfFileFromDB,
+  deletePdfFileFromDB,
+  dataURLtoBlob
+} from '@/utils/pdfStorage';
+
+// Storage keys
+const STORAGE_BOOKS_KEY = 'pdf_reference_books';
+const STORAGE_SYNCED_FLAG = 'pdf_books_db_synced';
+const STORAGE_PENDING_OPS_KEY = 'pdf_books_pending_ops';
+const LEGACY_DELETED_IDS_KEY = 'deleted_pdf_book_ids';
 
 // Base API endpoints (supports Vite proxy, relative path, and direct Laragon Apache)
 const API_ENDPOINTS = [
@@ -9,378 +20,665 @@ const API_ENDPOINTS = [
   '/api/books'
 ];
 
-// Helper to make API calls with fallback across candidate endpoints
-const callApi = async (path, options = {}) => {
+// Deduplicate concurrent DB fetches when multiple components mount usePdfBooks simultaneously
+let activeSyncPromise = null;
+let sharedDbConnected = false;
+let sharedActiveDatabase = '';
+
+/**
+ * Helper to call the PHP REST API with structured error reporting across candidate endpoints.
+ * Stops immediately on HTTP 4xx client validation errors instead of masking them.
+ */
+const callApi = async (path = '', options = {}) => {
+  let lastError = 'Server API / Apache tidak dapat dihubungi.';
+
   for (const endpoint of API_ENDPOINTS) {
     try {
       const url = path ? `${endpoint}${path}` : endpoint;
       const res = await fetch(url, options);
-      if (res.ok) {
-        const json = await res.json();
-        return json;
+
+      let json = null;
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        json = await res.json();
+      } else {
+        const text = await res.text();
+        try {
+          json = JSON.parse(text);
+        } catch {
+          json = null;
+        }
       }
-    } catch {
-      // Try next endpoint candidate
+
+      if (res.ok && json && typeof json.success === 'boolean') {
+        return { ok: true, status: res.status, data: json, error: null };
+      }
+
+      // If API explicitly returned a JSON 4xx validation error, stop trying fallbacks
+      if (res.status >= 400 && res.status < 500 && json && json.message) {
+        return { ok: false, status: res.status, data: json, error: json.message, isValidationError: true };
+      }
+
+      if (json && json.message) {
+        lastError = json.message;
+      } else {
+        lastError = `HTTP ${res.status} dari ${endpoint}`;
+      }
+    } catch (err) {
+      lastError = err?.message || 'Gagal terhubung ke server API.';
+    }
+  }
+
+  return { ok: false, status: 0, data: null, error: lastError, isValidationError: false };
+};
+
+// Deterministic LIFO sort (highest numeric ID first, e.g. pdf-46 > pdf-45 > ... > pdf-1)
+const sortBooksLIFO = (bookList) => {
+  return [...bookList].sort((a, b) => {
+    const matchA = String(a?.id || '').match(/\d+/);
+    const matchB = String(b?.id || '').match(/\d+/);
+    const numA = matchA ? parseInt(matchA[0], 10) : 0;
+    const numB = matchB ? parseInt(matchB[0], 10) : 0;
+
+    if (numA !== numB) {
+      return numB - numA;
+    }
+
+    const timeA = a?.createdAt || 0;
+    const timeB = b?.createdAt || 0;
+    if (timeA !== timeB) {
+      return timeB - timeA;
+    }
+
+    return String(b?.id || '').localeCompare(String(a?.id || ''));
+  });
+};
+
+// Pending offline operations queue helpers
+const getPendingOps = () => {
+  try {
+    const raw = localStorage.getItem(STORAGE_PENDING_OPS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {
+    console.error('Failed to read pending PDF ops:', e);
+  }
+  return [];
+};
+
+const savePendingOps = (ops) => {
+  try {
+    localStorage.setItem(STORAGE_PENDING_OPS_KEY, JSON.stringify(ops));
+  } catch (e) {
+    console.warn('Failed to save pending PDF ops:', e);
+  }
+};
+
+const queuePendingOp = (newOp) => {
+  const ops = getPendingOps();
+  if (newOp.type === 'delete') {
+    // If the book was added offline and never synced yet, just cancel the pending add/update
+    const wasUnsyncedAdd = ops.some(o => o.id === newOp.id && o.type === 'add');
+    const filtered = ops.filter(o => o.id !== newOp.id);
+    if (!wasUnsyncedAdd) {
+      filtered.push(newOp);
+    }
+    savePendingOps(filtered);
+    return filtered;
+  }
+
+  // Merge add/update for the same ID
+  const existingIdx = ops.findIndex(o => o.id === newOp.id);
+  if (existingIdx >= 0) {
+    const existing = ops[existingIdx];
+    ops[existingIdx] = {
+      ...existing,
+      type: existing.type === 'add' ? 'add' : newOp.type,
+      book: { ...(existing.book || {}), ...(newOp.book || {}) }
+    };
+  } else {
+    ops.push(newOp);
+  }
+  savePendingOps(ops);
+  return ops;
+};
+
+// Convert Blob/DataURL from IndexedDB into a proper File for FormData upload
+const preparePdfBlobForUpload = (blobOrDataUrl, judul) => {
+  if (!blobOrDataUrl) return null;
+  const safeName = (judul || 'dokumen')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .slice(0, 60) + '.pdf';
+
+  if (blobOrDataUrl instanceof File) {
+    return blobOrDataUrl;
+  }
+  if (blobOrDataUrl instanceof Blob) {
+    return new File([blobOrDataUrl], safeName, { type: 'application/pdf' });
+  }
+  if (typeof blobOrDataUrl === 'string' && blobOrDataUrl.startsWith('data:')) {
+    const converted = dataURLtoBlob(blobOrDataUrl);
+    if (converted) {
+      return new File([converted], safeName, { type: 'application/pdf' });
     }
   }
   return null;
 };
 
-// Helper to sort books deterministically by LIFO (Highest numeric ID / latest timestamp first)
-const sortBooksLIFO = (bookList) => {
-  return [...bookList].sort((a, b) => {
-    // 1. Extract numeric ID if format is pdf-X or contrib-pdf-X
-    const matchA = String(a.id).match(/\d+/);
-    const matchB = String(b.id).match(/\d+/);
-    const numA = matchA ? parseInt(matchA[0], 10) : 0;
-    const numB = matchB ? parseInt(matchB[0], 10) : 0;
-
-    // If both have valid numeric IDs, sort DESCENDING (e.g. pdf-45 > pdf-44 > ... > pdf-1)
-    if (numA !== numB) {
-      return numB - numA;
-    }
-
-    // 2. Fallback to createdAt timestamp if available
-    const timeA = a.createdAt || 0;
-    const timeB = b.createdAt || 0;
-    if (timeA !== timeB) {
-      return timeB - timeA;
-    }
-
-    return 0;
+// Build FormData payload cleanly (never sending huge Base64 strings if a File is attached)
+const buildBookFormData = (bookData, pdfFileObject = null, extraFields = {}) => {
+  const formData = new FormData();
+  Object.entries(extraFields).forEach(([k, v]) => {
+    if (v !== undefined && v !== null) formData.append(k, String(v));
   });
+
+  formData.append('judul', bookData.judul || '');
+  formData.append('penulis', bookData.penulis || 'Tim Administrasi Ensiklopedia');
+  formData.append('tahun', String(bookData.tahun || new Date().getFullYear()));
+  formData.append('kategori', bookData.kategori || 'Sejarah & Peninggalan');
+  formData.append('penerbit', bookData.penerbit || 'Pustaka Ensiklopedia Lampung Press');
+  formData.append('ukuran', bookData.ukuran || '3.5 MB');
+  formData.append('ringkasan', bookData.ringkasan || '');
+
+  if (pdfFileObject) {
+    formData.append('pdf_file', pdfFileObject);
+  } else if (bookData.filePdf && !String(bookData.filePdf).startsWith('data:')) {
+    formData.append('filePdf', bookData.filePdf);
+  }
+
+  return formData;
+};
+
+// Read cached books from localStorage without resurrecting deleted DB rows
+const readBooksFromStorage = () => {
+  let storedBooks = null;
+  try {
+    const raw = localStorage.getItem(STORAGE_BOOKS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        storedBooks = parsed;
+      }
+    }
+  } catch (e) {
+    console.error('Failed to parse stored PDF books:', e);
+  }
+
+  const isSyncedWithDb = localStorage.getItem(STORAGE_SYNCED_FLAG) === '1';
+
+  // Once synced with MySQL, localStorage holds the exact authoritative DB snapshot (+ pending offline edits)
+  if (isSyncedWithDb && storedBooks !== null) {
+    return sortBooksLIFO(storedBooks);
+  }
+
+  // Fallback only when database has never been reached yet
+  const bookMap = new Map();
+  PERPUSTAKAAN_DIGITAL_DATA.forEach(b => bookMap.set(b.id, b));
+  if (Array.isArray(storedBooks)) {
+    storedBooks.forEach(b => {
+      if (b && b.id) bookMap.set(b.id, b);
+    });
+  }
+
+  return sortBooksLIFO(Array.from(bookMap.values()));
+};
+
+const writeBooksToStorage = (newBooksList, markDbSynced = null) => {
+  const sortedList = sortBooksLIFO(newBooksList);
+
+  // Strip any accidental huge Base64 Data URLs before saving to localStorage
+  const sanitizedList = sortedList.map(b => {
+    if (b.filePdf && String(b.filePdf).startsWith('data:')) {
+      return {
+        ...b,
+        filePdf: `/pdf/Sejarah_dan_Kebudayaan_Lampung.pdf`,
+        hasIndexedDB: true
+      };
+    }
+    return b;
+  });
+
+  try {
+    localStorage.setItem(STORAGE_BOOKS_KEY, JSON.stringify(sanitizedList));
+    if (markDbSynced === true) {
+      localStorage.setItem(STORAGE_SYNCED_FLAG, '1');
+      // Remove legacy delete blocklist so reused MySQL IDs are never hidden
+      localStorage.removeItem(LEGACY_DELETED_IDS_KEY);
+    }
+  } catch (e) {
+    console.warn('localStorage quota warning while caching PDF books:', e);
+  }
+
+  window.dispatchEvent(new Event('pdf_books_changed'));
+  return sanitizedList;
+};
+
+/**
+ * Shared two-way synchronization routine:
+ * 1. Push any queued offline adds/updates/deletes (with real PDF Blobs from IndexedDB) to MySQL.
+ * 2. Detect & push any pre-existing local-only books (uploaded before this fix) that aren't in MySQL yet.
+ * 3. Heal any MySQL book whose file_pdf does not exist on disk if the browser's IndexedDB has the real PDF Blob.
+ * 4. Fetch the final authoritative list from MySQL so Perpustakaan Digital matches the database 1:1.
+ */
+const runDatabaseSync = async () => {
+  const initialRes = await callApi();
+  if (!initialRes.ok || !initialRes.data || !initialRes.data.success || !Array.isArray(initialRes.data.data)) {
+    sharedDbConnected = false;
+    return {
+      connected: false,
+      books: readBooksFromStorage(),
+      pendingCount: getPendingOps().length,
+      error: initialRes.error
+    };
+  }
+
+  sharedDbConnected = true;
+  sharedActiveDatabase = initialRes.data.database || '';
+
+  let dbBooks = initialRes.data.data;
+  const dbIdSet = new Set(dbBooks.map(b => b.id));
+  let didMutateServer = false;
+
+  // Step 1: Replay queued offline operations
+  const pendingOps = getPendingOps();
+  if (pendingOps.length > 0) {
+    const remainingOps = [];
+    for (const op of pendingOps) {
+      try {
+        if (op.type === 'delete') {
+          const delForm = new FormData();
+          delForm.append('_method', 'DELETE');
+          delForm.append('action', 'delete');
+          delForm.append('id', op.id);
+          const delRes = await callApi(`?id=${encodeURIComponent(op.id)}`, {
+            method: 'POST',
+            body: delForm
+          });
+          if (delRes.ok && delRes.data?.success) {
+            await deletePdfFileFromDB(op.id);
+            didMutateServer = true;
+          } else {
+            remainingOps.push(op);
+          }
+        } else if ((op.type === 'add' || op.type === 'update') && op.book) {
+          const blob = await getPdfFileFromDB(op.id);
+          const fileObj = preparePdfBlobForUpload(blob, op.book.judul);
+          const extra = op.type === 'update'
+            ? { _method: 'PUT', action: 'update', id: op.id }
+            : (op.id && !op.isTempOfflineId ? { id: op.id } : {});
+          const fd = buildBookFormData(op.book, fileObj, extra);
+          const pushRes = await callApi('', { method: 'POST', body: fd });
+          if (pushRes.ok && pushRes.data?.success) {
+            if (pushRes.data.data?.fileExistsOnServer) {
+              await deletePdfFileFromDB(op.id);
+            }
+            didMutateServer = true;
+          } else {
+            remainingOps.push(op);
+          }
+        }
+      } catch {
+        remainingOps.push(op);
+      }
+    }
+    savePendingOps(remainingOps);
+  }
+
+  // Step 2: Rescue pre-existing local-only books uploaded before this fix (not in MySQL & not static base)
+  try {
+    const baseIds = new Set(PERPUSTAKAAN_DIGITAL_DATA.map(b => b.id));
+    const localCached = JSON.parse(localStorage.getItem(STORAGE_BOOKS_KEY) || '[]');
+    if (Array.isArray(localCached)) {
+      for (const localBook of localCached) {
+        if (!localBook || !localBook.id || !localBook.judul) continue;
+        if (String(localBook.id).startsWith('contrib-pdf-')) continue;
+        if (dbIdSet.has(localBook.id) || baseIds.has(localBook.id)) continue;
+
+        // Only auto-push if it has a local IndexedDB blob or was explicitly marked pendingSync
+        const localBlob = await getPdfFileFromDB(localBook.id);
+        if (localBlob || localBook.pendingSync) {
+          const fileObj = preparePdfBlobForUpload(localBlob, localBook.judul);
+          const fd = buildBookFormData(localBook, fileObj, {});
+          const pushRes = await callApi('', { method: 'POST', body: fd });
+          if (pushRes.ok && pushRes.data?.success) {
+            if (pushRes.data.data?.fileExistsOnServer) {
+              await deletePdfFileFromDB(localBook.id);
+            }
+            didMutateServer = true;
+          }
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('Error checking pre-existing local uploads:', e);
+  }
+
+  // Step 3: Heal MySQL rows whose PDF file does not exist on server disk but DOES exist in IndexedDB
+  for (const book of dbBooks) {
+    if (!book.fileExistsOnServer) {
+      try {
+        const localBlob = await getPdfFileFromDB(book.id);
+        if (localBlob) {
+          const fileObj = preparePdfBlobForUpload(localBlob, book.judul);
+          if (fileObj) {
+            const fd = buildBookFormData(book, fileObj, {
+              _method: 'PUT',
+              action: 'update',
+              id: book.id
+            });
+            const healRes = await callApi('', { method: 'POST', body: fd });
+            if (healRes.ok && healRes.data?.success && healRes.data.data?.fileExistsOnServer) {
+              await deletePdfFileFromDB(book.id);
+              didMutateServer = true;
+            }
+          }
+        }
+      } catch {
+        // Ignore single-item heal failure
+      }
+    }
+  }
+
+  // Step 4: Re-fetch authoritative snapshot if we pushed/healed anything
+  if (didMutateServer) {
+    const refreshed = await callApi();
+    if (refreshed.ok && refreshed.data?.success && Array.isArray(refreshed.data.data)) {
+      dbBooks = refreshed.data.data;
+    }
+  }
+
+  const finalBooks = writeBooksToStorage(dbBooks, true);
+  return {
+    connected: true,
+    database: sharedActiveDatabase,
+    books: finalBooks,
+    pendingCount: getPendingOps().length,
+    error: null
+  };
 };
 
 export const usePdfBooks = () => {
-  const [isDbConnected, setIsDbConnected] = useState(false);
+  const [books, setBooks] = useState(readBooksFromStorage);
+  const [isDbConnected, setIsDbConnected] = useState(sharedDbConnected);
+  const [activeDatabase, setActiveDatabase] = useState(sharedActiveDatabase);
+  const [pendingCount, setPendingCount] = useState(() => getPendingOps().length);
   const [loading, setLoading] = useState(false);
 
-  const getDeletedBookIds = () => {
-    try {
-      const stored = localStorage.getItem('deleted_pdf_book_ids');
-      if (stored) return JSON.parse(stored);
-    } catch (e) {
-      console.error('Failed to parse deleted PDF book IDs:', e);
-    }
-    return [];
-  };
-
-  const getInitialBooks = () => {
-    const deletedIds = new Set(getDeletedBookIds());
-    let customBooks = [];
-    try {
-      const stored = localStorage.getItem('pdf_reference_books');
-      if (stored) {
-        customBooks = JSON.parse(stored);
-      }
-    } catch (e) {
-      console.error('Failed to parse stored PDF books:', e);
-    }
-
-    const bookMap = new Map();
-
-    // 1. Initial base dataset (pdf-17 down to pdf-1)
-    PERPUSTAKAAN_DIGITAL_DATA.forEach(b => {
-      if (!deletedIds.has(b.id)) {
-        bookMap.set(b.id, b);
-      }
-    });
-
-    // 2. Custom books from localStorage (overrides or adds to base)
-    if (Array.isArray(customBooks)) {
-      customBooks.forEach(b => {
-        if (!deletedIds.has(b.id)) {
-          bookMap.set(b.id, b);
-        }
-      });
-    }
-
-    // 3. Merged contributor submission PDF files
-    try {
-      const storedContribs = localStorage.getItem('contributor_articles');
-      if (storedContribs) {
-        const contribs = JSON.parse(storedContribs);
-        if (Array.isArray(contribs)) {
-          contribs.forEach(c => {
-            if (c.filePdf || c.namaPdf) {
-              const contribBookId = `contrib-pdf-${c.id}`;
-              if (!deletedIds.has(contribBookId) && !deletedIds.has(c.id) && !bookMap.has(contribBookId)) {
-                bookMap.set(contribBookId, {
-                  id: contribBookId,
-                  judul: c.judul,
-                  penulis: c.penulis || 'Kontributor Literasi Lampung',
-                  tahun: c.tanggal ? parseInt(c.tanggal.split('-')[0]) || 2026 : 2026,
-                  kategori: c.kategori || 'Masyarakat & Adat',
-                  penerbit: c.institusi || 'Portal Kontributor Ensiklopedia',
-                  ukuran: c.ukuranPdf || '2.5 MB',
-                  filePdf: c.filePdf || '/pdf/Sejarah_dan_Kebudayaan_Lampung.pdf',
-                  ringkasan: c.ringkasan || (c.konten ? c.konten.substring(0, 160) + '...' : 'Dokumen PDF kontribusi komunitas.')
-                });
-              }
-            }
-          });
-        }
-      }
-    } catch (e) {
-      console.error('Failed to parse contributor articles for PDF books:', e);
-    }
-
-    return sortBooksLIFO(Array.from(bookMap.values()));
-  };
-
-  const [books, setBooks] = useState(getInitialBooks);
-
-  const saveBooks = useCallback((newBooksList) => {
-    const sortedList = sortBooksLIFO(newBooksList);
-    try {
-      localStorage.setItem('pdf_reference_books', JSON.stringify(sortedList));
-    } catch (e) {
-      console.warn('localStorage quota hit, saving optimized metadata:', e);
-      try {
-        const lightweightList = sortedList.map(b => {
-          if (b.filePdf && b.filePdf.startsWith('data:')) {
-            return { ...b, filePdf: `/pdf/Sejarah_dan_Kebudayaan_Lampung.pdf`, hasIndexedDB: true };
-          }
-          return b;
-        });
-        localStorage.setItem('pdf_reference_books', JSON.stringify(lightweightList));
-      } catch (innerErr) {
-        console.error('Failed to save lightweight PDF list to localStorage:', innerErr);
-      }
-    }
-
-    setBooks(sortedList);
-    window.dispatchEvent(new Event('pdf_books_changed'));
-  }, []);
-
-  // Fetch from MySQL Database & Synchronize
   const fetchFromDatabase = useCallback(async () => {
     setLoading(true);
     try {
-      const result = await callApi();
-      if (result && result.success && Array.isArray(result.data) && result.data.length > 0) {
-        setIsDbConnected(true);
-
-        const dbBooks = result.data;
-        const dbMap = new Map();
-        const deletedIds = new Set(getDeletedBookIds());
-
-        // 1. Add all books from MySQL database
-        dbBooks.forEach(b => {
-          if (!deletedIds.has(b.id)) {
-            dbMap.set(b.id, b);
-          }
+      if (!activeSyncPromise) {
+        activeSyncPromise = runDatabaseSync().finally(() => {
+          activeSyncPromise = null;
         });
-
-        // 2. Include any local contributor articles
-        try {
-          const storedContribs = localStorage.getItem('contributor_articles');
-          if (storedContribs) {
-            const contribs = JSON.parse(storedContribs);
-            if (Array.isArray(contribs)) {
-              contribs.forEach(c => {
-                if (c.filePdf || c.namaPdf) {
-                  const contribBookId = `contrib-pdf-${c.id}`;
-                  if (!deletedIds.has(contribBookId) && !deletedIds.has(c.id) && !dbMap.has(contribBookId)) {
-                    dbMap.set(contribBookId, {
-                      id: contribBookId,
-                      judul: c.judul,
-                      penulis: c.penulis || 'Kontributor Literasi Lampung',
-                      tahun: c.tanggal ? parseInt(c.tanggal.split('-')[0]) || 2026 : 2026,
-                      kategori: c.kategori || 'Masyarakat & Adat',
-                      penerbit: c.institusi || 'Portal Kontributor Ensiklopedia',
-                      ukuran: c.ukuranPdf || '2.5 MB',
-                      filePdf: c.filePdf || '/pdf/Sejarah_dan_Kebudayaan_Lampung.pdf',
-                      ringkasan: c.ringkasan || (c.konten ? c.konten.substring(0, 160) + '...' : 'Dokumen PDF kontribusi komunitas.')
-                    });
-                  }
-                }
-              });
-            }
-          }
-        } catch { }
-
-        const mergedList = sortBooksLIFO(Array.from(dbMap.values()));
-        saveBooks(mergedList);
-      } else {
-        setIsDbConnected(false);
       }
+      const syncResult = await activeSyncPromise;
+      setIsDbConnected(syncResult.connected);
+      if (syncResult.database) setActiveDatabase(syncResult.database);
+      setPendingCount(syncResult.pendingCount);
+      setBooks(syncResult.books);
+      return syncResult;
     } catch (err) {
-      console.warn('Gagal memuat buku dari database MySQL, menggunakan cache lokal:', err);
+      console.warn('Gagal menyinkronkan buku dengan database MySQL:', err);
       setIsDbConnected(false);
+      return { connected: false, books: readBooksFromStorage(), error: err?.message };
     } finally {
       setLoading(false);
     }
-  }, [saveBooks]);
+  }, []);
 
   useEffect(() => {
     fetchFromDatabase();
 
     const handleStorageChange = () => {
-      setBooks(getInitialBooks());
+      setBooks(readBooksFromStorage());
+      setIsDbConnected(sharedDbConnected);
+      setActiveDatabase(sharedActiveDatabase);
+      setPendingCount(getPendingOps().length);
     };
 
     window.addEventListener('pdf_books_changed', handleStorageChange);
-    window.addEventListener('contributor_articles_changed', handleStorageChange);
     return () => {
       window.removeEventListener('pdf_books_changed', handleStorageChange);
-      window.removeEventListener('contributor_articles_changed', handleStorageChange);
     };
   }, [fetchFromDatabase]);
 
   const addBook = async (newBook, pdfFileObject = null) => {
-    let createdBook = null;
+    const formData = buildBookFormData(newBook, pdfFileObject);
+    const apiRes = await callApi('', {
+      method: 'POST',
+      body: formData
+    });
 
-    // 1. Simpan ke Database MySQL melalui API
-    try {
-      const formData = new FormData();
-      formData.append('judul', newBook.judul);
-      formData.append('penulis', newBook.penulis || 'Tim Administrasi Ensiklopedia');
-      formData.append('tahun', newBook.tahun || new Date().getFullYear());
-      formData.append('kategori', newBook.kategori || 'Sejarah & Peninggalan');
-      formData.append('penerbit', newBook.penerbit || 'Pustaka Ensiklopedia Lampung Press');
-      formData.append('ukuran', newBook.ukuran || '3.5 MB');
-      formData.append('ringkasan', newBook.ringkasan || '');
-
-      if (pdfFileObject) {
-        formData.append('pdf_file', pdfFileObject);
-      } else if (newBook.filePdf) {
-        formData.append('filePdf', newBook.filePdf);
-      }
-
-      const apiRes = await callApi('', {
-        method: 'POST',
-        body: formData
-      });
-
-      if (apiRes && apiRes.success && apiRes.data) {
-        createdBook = apiRes.data;
-        setIsDbConnected(true);
-      }
-    } catch (apiErr) {
-      console.warn('Gagal simpan ke database MySQL, menggunakan penyimpanan lokal:', apiErr);
-    }
-
-    // Fallback ID jika server offline
-    if (!createdBook) {
-      const numericIds = books.map(b => {
-        const match = String(b.id).match(/\d+/);
-        const val = match ? parseInt(match[0], 10) : 0;
-        return val < 100000 ? val : 0;
-      });
-      const maxNum = numericIds.length > 0 ? Math.max(...numericIds) : 45;
-      const nextNum = maxNum >= 17 ? maxNum + 1 : 46;
-      const bookId = `pdf-${nextNum}`;
-
-      createdBook = {
-        id: bookId,
-        judul: newBook.judul,
-        penulis: newBook.penulis || 'Tim Administrasi Ensiklopedia',
-        tahun: newBook.tahun || new Date().getFullYear(),
-        kategori: newBook.kategori,
-        penerbit: newBook.penerbit || 'Pustaka Ensiklopedia Lampung',
-        ukuran: newBook.ukuran || '3.5 MB',
-        filePdf: newBook.filePdf || '/pdf/Sejarah_dan_Kebudayaan_Lampung.pdf',
-        ringkasan: newBook.ringkasan,
-        hasIndexedDB: !!(pdfFileObject || (newBook.filePdf && newBook.filePdf.startsWith('data:'))),
-        createdAt: Date.now()
+    // Validation error from server (e.g. non-PDF or upload failed): surface error immediately
+    if (!apiRes.ok && apiRes.isValidationError) {
+      return {
+        success: false,
+        syncedToDb: false,
+        book: null,
+        error: apiRes.error
       };
     }
 
-    // Simpan berkas ke IndexedDB browser
-    if (pdfFileObject) {
-      await savePdfFileToDB(createdBook.id, pdfFileObject);
-    } else if (newBook.filePdf && newBook.filePdf.startsWith('data:')) {
-      await savePdfFileToDB(createdBook.id, newBook.filePdf);
+    if (apiRes.ok && apiRes.data?.success && apiRes.data?.data) {
+      const createdBook = apiRes.data.data;
+      sharedDbConnected = true;
+      sharedActiveDatabase = apiRes.data.database || sharedActiveDatabase;
+      setIsDbConnected(true);
+      setActiveDatabase(sharedActiveDatabase);
+
+      // Clean up any stale IndexedDB blob if the server saved the real PDF to disk
+      if (createdBook.fileExistsOnServer) {
+        await deletePdfFileFromDB(createdBook.id);
+      } else if (pdfFileObject) {
+        await savePdfFileToDB(createdBook.id, pdfFileObject);
+      }
+
+      const current = readBooksFromStorage();
+      const updated = writeBooksToStorage([createdBook, ...current.filter(b => b.id !== createdBook.id)], true);
+      setBooks(updated);
+
+      return {
+        success: true,
+        syncedToDb: true,
+        book: createdBook,
+        error: null
+      };
     }
 
-    const updated = sortBooksLIFO([createdBook, ...books.filter(b => b.id !== createdBook.id)]);
-    saveBooks(updated);
-    return createdBook;
+    // Server unreachable / offline -> save locally and queue for automatic sync when DB reconnects
+    sharedDbConnected = false;
+    setIsDbConnected(false);
+
+    const current = readBooksFromStorage();
+    const numericIds = current.map(b => {
+      const match = String(b.id).match(/\d+/);
+      const val = match ? parseInt(match[0], 10) : 0;
+      return val < 100000 ? val : 0;
+    });
+    const maxNum = numericIds.length > 0 ? Math.max(...numericIds) : 45;
+    const nextNum = maxNum >= 17 ? maxNum + 1 : 46;
+    const tempBookId = `pdf-${nextNum}`;
+
+    const offlineBook = {
+      id: tempBookId,
+      judul: newBook.judul,
+      penulis: newBook.penulis || 'Tim Administrasi Ensiklopedia',
+      tahun: parseInt(newBook.tahun, 10) || new Date().getFullYear(),
+      kategori: newBook.kategori || 'Sejarah & Peninggalan',
+      penerbit: newBook.penerbit || 'Pustaka Ensiklopedia Lampung Press',
+      ukuran: newBook.ukuran || '3.5 MB',
+      filePdf: (newBook.filePdf && !String(newBook.filePdf).startsWith('data:'))
+        ? newBook.filePdf
+        : '/pdf/Sejarah_dan_Kebudayaan_Lampung.pdf',
+      fileExistsOnServer: false,
+      ringkasan: newBook.ringkasan || '',
+      hasIndexedDB: !!pdfFileObject,
+      pendingSync: true,
+      createdAt: Date.now()
+    };
+
+    if (pdfFileObject) {
+      await savePdfFileToDB(tempBookId, pdfFileObject);
+    }
+
+    const ops = queuePendingOp({
+      type: 'add',
+      id: tempBookId,
+      isTempOfflineId: true,
+      book: offlineBook
+    });
+    setPendingCount(ops.length);
+
+    const updated = writeBooksToStorage([offlineBook, ...current.filter(b => b.id !== tempBookId)]);
+    setBooks(updated);
+
+    return {
+      success: true,
+      syncedToDb: false,
+      book: offlineBook,
+      error: apiRes.error || 'Database MySQL tidak terhubung.'
+    };
   };
 
   const updateBook = async (id, updatedFields, pdfFileObject = null) => {
-    // 1. Perbarui di Database MySQL melalui API
-    try {
-      const formData = new FormData();
-      formData.append('_method', 'PUT');
-      formData.append('action', 'update');
-      formData.append('id', id);
-      formData.append('judul', updatedFields.judul);
-      formData.append('penulis', updatedFields.penulis);
-      formData.append('tahun', updatedFields.tahun);
-      formData.append('kategori', updatedFields.kategori);
-      formData.append('penerbit', updatedFields.penerbit);
-      formData.append('ukuran', updatedFields.ukuran);
-      formData.append('ringkasan', updatedFields.ringkasan);
+    const formData = buildBookFormData(updatedFields, pdfFileObject, {
+      _method: 'PUT',
+      action: 'update',
+      id
+    });
 
-      if (pdfFileObject) {
-        formData.append('pdf_file', pdfFileObject);
-      } else if (updatedFields.filePdf) {
-        formData.append('filePdf', updatedFields.filePdf);
-      }
+    const apiRes = await callApi('', {
+      method: 'POST',
+      body: formData
+    });
 
-      const apiRes = await callApi('', {
-        method: 'POST',
-        body: formData
-      });
-
-      if (apiRes && apiRes.success) {
-        setIsDbConnected(true);
-      }
-    } catch (apiErr) {
-      console.warn('Gagal perbarui di database MySQL, memperbarui secara lokal:', apiErr);
+    if (!apiRes.ok && apiRes.isValidationError) {
+      return {
+        success: false,
+        syncedToDb: false,
+        book: null,
+        error: apiRes.error
+      };
     }
+
+    if (apiRes.ok && apiRes.data?.success && apiRes.data?.data) {
+      const serverBook = apiRes.data.data;
+      sharedDbConnected = true;
+      sharedActiveDatabase = apiRes.data.database || sharedActiveDatabase;
+      setIsDbConnected(true);
+      setActiveDatabase(sharedActiveDatabase);
+
+      if (serverBook.fileExistsOnServer) {
+        await deletePdfFileFromDB(id);
+      } else if (pdfFileObject) {
+        await savePdfFileToDB(id, pdfFileObject);
+      }
+
+      const current = readBooksFromStorage();
+      const updated = writeBooksToStorage(
+        current.map(book => (book.id === id ? serverBook : book)),
+        true
+      );
+      setBooks(updated);
+
+      return {
+        success: true,
+        syncedToDb: true,
+        book: serverBook,
+        error: null
+      };
+    }
+
+    // Server unreachable -> update locally and queue for sync
+    sharedDbConnected = false;
+    setIsDbConnected(false);
 
     if (pdfFileObject) {
       await savePdfFileToDB(id, pdfFileObject);
-    } else if (updatedFields.filePdf && updatedFields.filePdf.startsWith('data:')) {
-      await savePdfFileToDB(id, updatedFields.filePdf);
     }
 
-    const updated = books.map(book => {
+    const current = readBooksFromStorage();
+    let updatedBookObj = null;
+    const updatedList = current.map(book => {
       if (book.id === id) {
-        return {
+        const cleanFilePdf = (updatedFields.filePdf && !String(updatedFields.filePdf).startsWith('data:'))
+          ? updatedFields.filePdf
+          : book.filePdf;
+        updatedBookObj = {
           ...book,
           ...updatedFields,
-          hasIndexedDB: pdfFileObject || (updatedFields.filePdf && updatedFields.filePdf.startsWith('data:')) ? true : book.hasIndexedDB
+          filePdf: cleanFilePdf,
+          hasIndexedDB: pdfFileObject ? true : book.hasIndexedDB,
+          pendingSync: true
         };
+        return updatedBookObj;
       }
       return book;
     });
-    saveBooks(updated);
+
+    if (updatedBookObj) {
+      const ops = queuePendingOp({ type: 'update', id, book: updatedBookObj });
+      setPendingCount(ops.length);
+    }
+
+    const saved = writeBooksToStorage(updatedList);
+    setBooks(saved);
+
+    return {
+      success: true,
+      syncedToDb: false,
+      book: updatedBookObj,
+      error: apiRes.error || 'Database MySQL tidak terhubung.'
+    };
   };
 
   const deleteBook = async (id) => {
-    // 1. Hapus dari Database MySQL melalui API
-    try {
-      const formData = new FormData();
-      formData.append('_method', 'DELETE');
-      formData.append('action', 'delete');
-      formData.append('id', id);
+    const formData = new FormData();
+    formData.append('_method', 'DELETE');
+    formData.append('action', 'delete');
+    formData.append('id', id);
 
-      const apiRes = await callApi(`?id=${encodeURIComponent(id)}`, {
-        method: 'POST',
-        body: formData
-      });
-
-      if (apiRes && apiRes.success) {
-        setIsDbConnected(true);
-      }
-    } catch (apiErr) {
-      console.warn('Gagal hapus dari database MySQL, menghapus secara lokal:', apiErr);
-    }
+    const apiRes = await callApi(`?id=${encodeURIComponent(id)}`, {
+      method: 'POST',
+      body: formData
+    });
 
     await deletePdfFileFromDB(id);
-    const deletedIds = getDeletedBookIds();
-    if (!deletedIds.includes(id)) {
-      deletedIds.push(id);
-      try {
-        localStorage.setItem('deleted_pdf_book_ids', JSON.stringify(deletedIds));
-      } catch (e) { }
+
+    const current = readBooksFromStorage();
+    const filtered = current.filter(book => book.id !== id);
+
+    if (apiRes.ok && apiRes.data?.success) {
+      sharedDbConnected = true;
+      setIsDbConnected(true);
+
+      // Remove any pending ops for this deleted ID
+      const ops = getPendingOps().filter(o => o.id !== id);
+      savePendingOps(ops);
+      setPendingCount(ops.length);
+
+      const saved = writeBooksToStorage(filtered, true);
+      setBooks(saved);
+      return { success: true, syncedToDb: true, error: null };
     }
-    const updated = books.filter(book => book.id !== id);
-    saveBooks(updated);
+
+    // Server unreachable -> queue delete so it deletes from MySQL upon reconnect
+    sharedDbConnected = false;
+    setIsDbConnected(false);
+    const ops = queuePendingOp({ type: 'delete', id });
+    setPendingCount(ops.length);
+
+    const saved = writeBooksToStorage(filtered);
+    setBooks(saved);
+    return {
+      success: true,
+      syncedToDb: false,
+      error: apiRes.error || 'Database MySQL tidak terhubung.'
+    };
   };
 
   return {
@@ -390,6 +688,8 @@ export const usePdfBooks = () => {
     deleteBook,
     syncWithDatabase: fetchFromDatabase,
     isDbConnected,
+    activeDatabase,
+    pendingCount,
     loading
   };
 };
