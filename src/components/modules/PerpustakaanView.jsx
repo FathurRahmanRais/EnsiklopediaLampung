@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import useAdminAuth from '@/features/hooks/useAdminAuth';
 import usePdfBooks from '@/features/hooks/usePdfBooks';
 import { Download, Search } from 'lucide-react';
-import { handleDownloadPdf, handlePreviewPdf } from '@/utils/pdfStorage';
+import { handleDownloadPdf, handlePreviewPdf, resolvePdfPreviewUrl } from '@/utils/pdfStorage';
 import tapisCategoryBg from '@/assets/image/tapis_category_bg.png';
 import SigerIcon from '@/components/common/SigerIcon';
 
@@ -26,6 +26,42 @@ const PerpustakaanView = () => {
   const [sortBy, setSortBy] = useState('default');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDoc, setSelectedDoc] = useState(null);
+  const [previewInfo, setPreviewInfo] = useState({ url: '', source: '', loading: false });
+
+  useEffect(() => {
+    let cancelled = false;
+    let createdBlobUrl = null;
+
+    if (!selectedDoc) {
+      setPreviewInfo({ url: '', source: '', loading: false });
+      return;
+    }
+
+    setPreviewInfo({ url: '', source: '', loading: true });
+    resolvePdfPreviewUrl(selectedDoc)
+      .then((res) => {
+        if (cancelled) {
+          if (res?.isObjectUrl && res?.url?.startsWith('blob:')) {
+            URL.revokeObjectURL(res.url);
+          }
+          return;
+        }
+        if (res?.isObjectUrl && res?.url?.startsWith('blob:')) {
+          createdBlobUrl = res.url;
+        }
+        setPreviewInfo({ url: res?.url || '', source: res?.source || '', loading: false });
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewInfo({ url: '', source: '', loading: false });
+      });
+
+    return () => {
+      cancelled = true;
+      if (createdBlobUrl) {
+        URL.revokeObjectURL(createdBlobUrl);
+      }
+    };
+  }, [selectedDoc]);
 
   // Form & CRUD Modals
   const [showAddModal, setShowAddModal] = useState(false);
@@ -883,52 +919,66 @@ const PerpustakaanView = () => {
                 </div>
               </div>
 
-              {/* Viewer Placeholder & Public Download */}
-              <div style={{ height: '320px', backgroundColor: '#1e293b', borderRadius: '12px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', gap: '12px', padding: '20px', textAlign: 'center' }}>
-                <span style={{ fontSize: '48px' }}>📄</span>
-                <div>
-                  <h4 style={{ fontSize: '15px', color: '#ffffff', margin: '0 0 4px 0' }}>Dokumen Literasi {selectedDoc.judul} Siap Diunduh</h4>
-                  <p style={{ fontSize: '12px', color: '#94a3b8', margin: 0, maxWidth: '440px' }}>
-                    Dokumen ini disajikan dalam format standar PDF Ensiklopedia Lampung Digital. Publik dapat mengunduh file secara gratis tanpa memerlukan otentikasi login.
-                  </p>
-                </div>
-                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
-                  <button
-                    onClick={() => handlePreviewPdf(selectedDoc)}
-                    style={{
-                      padding: '10px 20px',
-                      borderRadius: '8px',
-                      backgroundColor: '#3b82f6',
-                      color: '#ffffff',
-                      fontWeight: '800',
-                      border: 'none',
-                      fontSize: '13px',
-                      cursor: 'pointer',
-                      boxShadow: '0 4px 12px rgba(59, 130, 246, 0.25)'
-                    }}
-                  >
-                    👁️ Buka PDF di Tab Baru
-                  </button>
+              {/* Embedded PDF Viewer & Direct New Tab / Download Actions */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' }}>
+                  {isAdmin && previewInfo.source === 'server-fallback' && (
+                    <span style={{ fontSize: '11.5px', color: '#92400e', backgroundColor: '#fffbeb', border: '1px solid #fde68a', padding: '6px 10px', borderRadius: '8px', fontWeight: '600' }}>
+                      ℹ️ Berkas PDF penuh belum ada di server (menampilkan lembar ringkasan). Klik Edit Admin untuk unggah ulang file .pdf asli.
+                    </span>
+                  )}
+                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginLeft: 'auto' }}>
+                    <button
+                      onClick={() => handlePreviewPdf(selectedDoc)}
+                      style={{
+                        padding: '9px 18px',
+                        borderRadius: '8px',
+                        backgroundColor: '#3b82f6',
+                        color: '#ffffff',
+                        fontWeight: '800',
+                        border: 'none',
+                        fontSize: '12.5px',
+                        cursor: 'pointer',
+                        boxShadow: '0 4px 12px rgba(59, 130, 246, 0.25)'
+                      }}
+                    >
+                      👁️ Buka PDF di Tab Baru
+                    </button>
 
-                  <button
-                    onClick={() => handleDownload(selectedDoc)}
-                    style={{
-                      padding: '10px 24px',
-                      borderRadius: '8px',
-                      backgroundColor: '#059669',
-                      color: '#ffffff',
-                      fontWeight: '800',
-                      border: 'none',
-                      fontSize: '13px',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      boxShadow: '0 4px 12px rgba(5, 150, 105, 0.3)'
-                    }}
-                  >
-                    <Download size={15} style={{ color: '#ffffff' }} /> Unduh File PDF ({selectedDoc.ukuran})
-                  </button>
+                    <button
+                      onClick={() => handleDownload(selectedDoc)}
+                      style={{
+                        padding: '9px 20px',
+                        borderRadius: '8px',
+                        backgroundColor: '#059669',
+                        color: '#ffffff',
+                        fontWeight: '800',
+                        border: 'none',
+                        fontSize: '12.5px',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        boxShadow: '0 4px 12px rgba(5, 150, 105, 0.3)'
+                      }}
+                    >
+                      <Download size={15} style={{ color: '#ffffff' }} /> Unduh File PDF ({selectedDoc.ukuran})
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ height: '420px', backgroundColor: '#1e293b', borderRadius: '12px', overflow: 'hidden', border: '1px solid #cbd5e1', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  {previewInfo.loading ? (
+                    <span style={{ color: '#cbd5e1', fontSize: '13px', fontWeight: '600' }}>⏳ Memuat pratinjau dokumen PDF...</span>
+                  ) : previewInfo.url ? (
+                    <iframe
+                      src={previewInfo.url}
+                      title={`Pratinjau ${selectedDoc.judul}`}
+                      style={{ width: '100%', height: '100%', border: 'none', backgroundColor: '#ffffff' }}
+                    />
+                  ) : (
+                    <span style={{ color: '#94a3b8', fontSize: '13px' }}>Pratinjau tidak tersedia. Silakan klik "Buka PDF di Tab Baru" di atas.</span>
+                  )}
                 </div>
               </div>
             </div>

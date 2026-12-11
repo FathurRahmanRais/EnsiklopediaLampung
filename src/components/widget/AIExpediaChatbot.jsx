@@ -10,6 +10,7 @@ import {
   setSelectedModel,
   testGeminiApiKey
 } from '@/services/aiChatService';
+import { ensureKnowledgeSynced, getKnowledgeStats } from '@/services/aiKnowledgeService';
 import {
   MessageSquare,
   X,
@@ -30,14 +31,14 @@ import {
   CornerDownLeft
 } from 'lucide-react';
 
-// Quick suggestions
+// Quick suggestions reflecting all uploaded website & digital library content
 const QUICK_PROMPTS = [
+  { icon: '📚', label: 'Daftar Buku Perpustakaan Digital', prompt: 'Buku PDF apa saja yang sudah diupload di Perpustakaan Digital?' },
+  { icon: '🍰', label: 'Buku Kudapan & Minuman Khas', prompt: 'Apa saja daftar buku tentang kudapan, kue, dan minuman khas Lampung?' },
   { icon: '👑', label: 'Filosofi Piil Pesenggiri', prompt: 'Jelaskan apa itu filosofi Piil Pesenggiri dan 4 pilar nilainya!' },
   { icon: '🍲', label: 'Tradisi Makan Seruit', prompt: 'Ceritakan tentang tradisi makan Seruit khas Lampung dan kebersamaannya.' },
-  { icon: '💃', label: 'Tari Sigeh Pengaten', prompt: 'Apa makna dan sejarah Tari Sigeh Pengaten dalam penyambutan tamu di Lampung?' },
-  { icon: '🗡️', label: 'Pahlawan Radin Inten II', prompt: 'Siapakah Radin Inten II dan bagaimana perjuangannya melawan kolonial?' },
-  { icon: '📜', label: 'Aksara Had Lampung', prompt: 'Bagaimana sejarah dan struktur 20 Kelabai Surat dalam Aksara Lampung?' },
-  { icon: '🐘', label: 'Gajah Way Kambas', prompt: 'Ceritakan tentang Taman Nasional Way Kambas dan pusat konservasi gajah sumatera.' }
+  { icon: '🎓', label: 'Pendidikan, UNILA, ITERA & IPM', prompt: 'Jelaskan perkembangan pendidikan tinggi di Lampung (UNILA, ITERA, OAIL) dan buku IPM Lampung 2025.' },
+  { icon: '📜', label: 'Aksara Had Lampung & Pantun', prompt: 'Bagaimana struktur 20 Kelabai Surat dan Benah Surat dalam Aksara Lampung?' }
 ];
 
 // Lightweight, safe markdown formatter for chat bubbles
@@ -162,7 +163,7 @@ const AIExpediaChatbot = () => {
     {
       id: 'welcome',
       sender: 'bot',
-      text: 'Tabik Pun! 🙏\n\nSelamat datang di **Ensiklopedia Lampung Digital**. Saya **Muli AI**, pemandu virtual cerdas Anda.\n\nAda yang ingin Anda ketahui seputar adat istiadat, tarian tradisional, kuliner khas, sejarah pejuang, atau wisata alam Lampung? Silakan tanyakan di bawah ini!',
+      text: 'Tabik Pun! 🙏\n\nSelamat datang di **Ensiklopedia Lampung Digital**. Saya **Muli AI**, pemandu virtual cerdas yang terhubung langsung dengan seluruh isi website (**Perpustakaan Digital PDF**, **Artikel Pengetahuan**, **Kontributor**, dan seluruh khazanah budaya Lampung).\n\nTanyakan apa saja — mulai dari daftar buku yang sudah diupload, kudapan & kuliner khas, adat istiadat, tokoh, pendidikan, wisata, hingga aksara & pantun Lampung!',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       sources: []
     }
@@ -176,26 +177,60 @@ const AIExpediaChatbot = () => {
   const [modelSelect, setModelSelect] = useState(getSelectedModel());
   const [hasApiKey, setHasApiKey] = useState(false);
   const [testStatus, setTestStatus] = useState(null); // { loading, success, message }
+  const [knowledgeStats, setKnowledgeStats] = useState(() => getKnowledgeStats());
+  const [isSyncingKnowledge, setIsSyncingKnowledge] = useState(false);
 
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
 
-  // Load API key state on mount
+  const refreshLiveKnowledge = async (force = false) => {
+    setIsSyncingKnowledge(true);
+    try {
+      const stats = await ensureKnowledgeSynced(force);
+      setKnowledgeStats(stats);
+    } finally {
+      setIsSyncingKnowledge(false);
+    }
+  };
+
+  // Load API key state & sync live web/DB knowledge on mount and on content updates
   useEffect(() => {
     const key = getApiKey();
     setHasApiKey(Boolean(key));
     setApiKeyInput(key || '');
     setModelSelect(getSelectedModel());
 
+    refreshLiveKnowledge(false);
+
+    const handleWebContentChanged = () => {
+      refreshLiveKnowledge(true);
+    };
+    window.addEventListener('pdf_books_changed', handleWebContentChanged);
+    window.addEventListener('ensiklopedia_articles_changed', handleWebContentChanged);
+    window.addEventListener('contributor_articles_changed', handleWebContentChanged);
+
     // Show initial greeting tooltip after a short delay if not dismissed before
     const seen = localStorage.getItem('muli_tooltip_seen');
+    let timer = null;
     if (!seen) {
-      const timer = setTimeout(() => {
+      timer = setTimeout(() => {
         setShowTooltip(true);
       }, 2500);
-      return () => clearTimeout(timer);
     }
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('pdf_books_changed', handleWebContentChanged);
+      window.removeEventListener('ensiklopedia_articles_changed', handleWebContentChanged);
+      window.removeEventListener('contributor_articles_changed', handleWebContentChanged);
+    };
   }, []);
+
+  // Re-sync live knowledge whenever chat dialog is opened
+  useEffect(() => {
+    if (isOpen) {
+      refreshLiveKnowledge(false);
+    }
+  }, [isOpen]);
 
   // Auto-scroll to bottom of chat
   const scrollToBottom = () => {
@@ -240,6 +275,10 @@ const AIExpediaChatbot = () => {
         history: messages,
         model: modelSelect
       });
+
+      if (result.knowledgeStats) {
+        setKnowledgeStats(result.knowledgeStats);
+      }
 
       const botMessageId = `bot-${Date.now()}`;
       setMessages(prev => [
@@ -562,13 +601,33 @@ const AIExpediaChatbot = () => {
                   </span>
                 </div>
                 <p style={{ margin: 0, fontSize: '11px', color: '#d5cfc5' }}>
-                  Pemandu Khazanah Budaya Lampung
+                  {knowledgeStats.syncedFromDb
+                    ? `Tersinkron Live • ${knowledgeStats.books} Buku PDF • ${knowledgeStats.articles} Artikel`
+                    : `Pemandu Web • ${knowledgeStats.totalEntries} Entri Pustaka`}
                 </p>
               </div>
             </div>
 
             {/* Header Controls */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <button
+                onClick={() => refreshLiveKnowledge(true)}
+                disabled={isSyncingKnowledge}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  borderRadius: '8px',
+                  padding: '7px',
+                  color: '#e8e2d5',
+                  cursor: isSyncingKnowledge ? 'wait' : 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  opacity: isSyncingKnowledge ? 0.6 : 1
+                }}
+                title="Sinkronkan ulang seluruh isi web & database terbaru"
+              >
+                <RefreshCw size={15} />
+              </button>
               {isAdmin && (
                 <button
                   onClick={() => setIsSettingsOpen(!isSettingsOpen)}
@@ -953,6 +1012,7 @@ const AIExpediaChatbot = () => {
                                 }}
                                 title="Klik untuk mendalami topik ini"
                               >
+                                {src.sourceType === 'book' ? '📖 ' : src.sourceType === 'article' ? '📝 ' : src.sourceType === 'contributor' ? '✍️ ' : '📚 '}
                                 {src.title}
                               </button>
                             ))}
@@ -1148,7 +1208,11 @@ const AIExpediaChatbot = () => {
                 padding: '0 4px'
               }}
             >
-              <span>Muli AI didukung RAG Basis Data Ensiklopedia Lampung</span>
+              <span>
+                {knowledgeStats.syncedFromDb
+                  ? `Live RAG: ${knowledgeStats.totalEntries} entri (${knowledgeStats.books} buku PDF & ${knowledgeStats.articles} artikel)`
+                  : `Muli AI didukung RAG Basis Data (${knowledgeStats.totalEntries} entri)`}
+              </span>
               <span style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
                 <CornerDownLeft size={10} /> Enter untuk kirim
               </span>

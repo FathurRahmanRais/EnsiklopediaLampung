@@ -3,6 +3,7 @@ import { PERPUSTAKAAN_DIGITAL_DATA } from '@/data/ensiklopediaData';
 import {
   savePdfFileToDB,
   getPdfFileFromDB,
+  findPdfFileInDB,
   deletePdfFileFromDB,
   dataURLtoBlob
 } from '@/utils/pdfStorage';
@@ -360,7 +361,7 @@ const runDatabaseSync = async () => {
   for (const book of dbBooks) {
     if (!book.fileExistsOnServer) {
       try {
-        const localBlob = await getPdfFileFromDB(book.id);
+        const localBlob = await findPdfFileInDB(book);
         if (localBlob) {
           const fileObj = preparePdfBlobForUpload(localBlob, book.judul);
           if (fileObj) {

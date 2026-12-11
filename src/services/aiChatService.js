@@ -1,5 +1,11 @@
-// AI Chat Service integrating Google Gemini LLM with RAG Knowledge Engine
-import { retrieveKnowledge, formatRAGContext, generateLocalRAGResponse } from './aiKnowledgeService';
+// AI Chat Service integrating Google Gemini LLM with Live RAG Knowledge Engine
+import {
+  ensureKnowledgeSynced,
+  retrieveKnowledge,
+  formatRAGContext,
+  generateLocalRAGResponse,
+  getKnowledgeStats
+} from './aiKnowledgeService';
 
 const STORAGE_API_KEY = 'gemini_api_key';
 const STORAGE_MODEL = 'gemini_model';
@@ -40,17 +46,18 @@ export const setSelectedModel = (model) => {
   localStorage.setItem(STORAGE_MODEL, model || DEFAULT_MODEL);
 };
 
-// System instruction shaping the persona of Muli AI
+// System instruction shaping the persona of Muli AI grounded on ALL uploaded website content
 const BASE_SYSTEM_INSTRUCTION = `
 Anda adalah "Muli AI", asisten virtual cerdas, ramah, dan berpengetahuan luas dari Ensiklopedia Lampung Digital (Platform Pelestarian Khazanah Warisan Budaya Lampung).
 
 Pedoman Karakter & Gaya Komunikasi:
 1. Sapa pengunjung dengan salam khas Lampung "Tabik Pun! 🙏" (terutama di awal percakapan atau salam).
 2. Bersikap santun, antusias, bangga dengan kearifan lokal Lampung, dan edukatif.
-3. Anda menguasai sejarah, masyarakat adat (Saibatin & Pepadun), falsafah Piil Pesenggiri (Nemui Nyimah, Sakai Sambaian, Juluk Adok, Nengah Nyappur), tari dan seni tradisi, alat musik (Gamolan Pekhing), kuliner khas (Seruit, Gulai Taboh), 15 kabupaten/kota, flora fauna Way Kambas, hingga Aksara Had Lampung.
-4. Gunakan dokumen referensi terpercaya dari Ensiklopedia Lampung yang disertakan di bawah (RAG Context) sebagai rujukan utama fakta. Jawab dengan akurat tanpa mengarang fakta yang tidak ada.
-5. Format jawaban dengan Markdown yang indah: gunakan huruf tebal (**kata penting**), daftar poin bila menjelaskan banyak hal, dan paragraf yang rapi.
-6. Pada akhir jawaban, berikan rekomendasi topik terkait atau pertanyaan pemantik lanjutan untuk diajak diskusi lebih lanjut.
+3. Anda terhubung langsung dengan SELURUH isi website yang telah diupload: koleksi Buku Referensi PDF di Perpustakaan Digital, Artikel Pengetahuan Database, Artikel Portal Kontributor, serta data Ensiklopedia (Sejarah, Tentang Lampung & Adat Saibatin/Pepadun, Piil Pesenggiri, Tokoh, Seni & Tradisi, Kuliner, Kudapan Kue & Minuman Khas, 15 Kabupaten/Kota, Wisata & Geowisata, Alam & Flora Fauna, Warisan & Oleh-Oleh Khas, Adat Kelahiran/Perkawinan/Kematian, Pendidikan & Sains, Lampung Masa Depan, Statistik/PDRB/IPM, Kamus Bahasa, Peribahasa/Pantun/Bahasa Gaul, dan Aksara Had Lampung).
+4. WAJIB prioritaskan fakta, judul buku, nama penulis, penerbit, tahun, kategori, dan rincian dari bagian "DOKUMEN REFERENSI DARI ENSIKLOPEDIA LAMPUNG (RAG CONTEXT)" di bawah. Jangan mengarang judul buku atau data statistik yang tidak ada di konteks.
+5. Jika ada Buku PDF Perpustakaan Digital atau Artikel Web yang relevan dalam konteks, sebutkan judul dan penulisnya secara akurat agar pengunjung tahu konten tersebut tersedia di web ini.
+6. Format jawaban dengan Markdown yang rapi: gunakan huruf tebal (**kata penting**), daftar poin bila menjelaskan banyak hal, dan paragraf yang jelas.
+7. Pada akhir jawaban, berikan rekomendasi topik terkait atau buku/artikel di website yang bisa dieksplorasi lebih lanjut.
 `;
 
 /**
@@ -105,13 +112,19 @@ export const sendChatMessage = async ({
     throw new Error('Pesan tidak boleh kosong');
   }
 
-  // Step 1: RAG Retrieval from local knowledge corpus
-  const retrievedDocs = retrieveKnowledge(trimmed, 4);
+  // Step 1: Ensure live knowledge corpus is synced with latest uploaded MySQL books, articles & contributors
+  await ensureKnowledgeSynced();
+  const knowledgeStats = getKnowledgeStats();
+
+  // Step 2: RAG Retrieval from complete live + static knowledge corpus
+  const retrievedDocs = retrieveKnowledge(trimmed, 6);
   const ragContext = formatRAGContext(retrievedDocs);
   const sources = retrievedDocs.map(d => ({
     id: d.id,
     title: d.title,
     category: d.category,
+    sourceType: d.sourceType,
+    filePdf: d.filePdf || null,
     routeCategory: d.routeCategory
   }));
 
@@ -123,8 +136,11 @@ export const sendChatMessage = async ({
     return {
       text: localRes.text,
       sources: localRes.sources,
+      knowledgeStats,
       mode: 'rag_local',
-      modelUsed: 'RAG Knowledge Synthesizer (Lokal)'
+      modelUsed: knowledgeStats.syncedFromDb
+        ? `RAG Live Database (${knowledgeStats.books} Buku • ${knowledgeStats.articles} Artikel)`
+        : 'RAG Knowledge Synthesizer (Lokal)'
     };
   }
 
@@ -211,8 +227,9 @@ Instruksi Tambahan:
     return {
       text: candidateText,
       sources,
+      knowledgeStats,
       mode: 'gemini_rag',
-      modelUsed: `Google Gemini (${model}) + RAG`
+      modelUsed: `Google Gemini (${model}) + Live RAG`
     };
   } catch (err) {
     console.error('Error invoking Gemini Chat Service:', err);
